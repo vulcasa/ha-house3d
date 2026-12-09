@@ -27,10 +27,25 @@ html.house3d-host, html.house3d-host body {
   overflow: hidden;
   font-family: -apple-system, 'SF Pro Text', 'Inter', system-ui, sans-serif;
   color: var(--text);
+  color-scheme: dark;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+}
+
+/* house3d: the product is dark by design, so it states its text colour on every root that paints
+   the dark stage instead of inheriting one. Home Assistant's page colour is not ours: inside a
+   dashboard the viewer lives in a shadow root (html/body rules do not match there) and the editor
+   and scan overlays live on document.body, so a light Home Assistant theme would otherwise put
+   black text on our dark blue background. `color-scheme: dark` does the same for native widgets. */
+html.house3d-host body,
+#app,
+.card,
+.card-clip,
+.house3d-overlay {
+  color: var(--text);
+  color-scheme: dark;
 }
 
 html.house3d-host body {
@@ -44,6 +59,16 @@ html.native body { background: transparent; }
 
 #app button, .house3d-overlay button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 #app button:focus-visible, .house3d-overlay button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* house3d: form controls too. On a light Home Assistant theme Windows Chrome paints its native
+   select/option/input widgets with the page colour (white-on-white or black-on-black); these
+   zero-specificity rules only supply the dark default, and every component rule in editor.css /
+   scan.css still wins. */
+:where(#app, .house3d-overlay) :where(button, input, select, textarea) { color: inherit; }
+:where(#app, .house3d-overlay) :where(select, option, textarea, input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color'])) {
+  background-color: #141a26;
+  color: var(--text);
+  color-scheme: dark;
+}
 .icon { display: block; flex: none; }
 
 #app {
@@ -745,7 +770,7 @@ html.ios #app *, html.ios .house3d-overlay * { -webkit-tap-highlight-color: tran
 
 /* house3d: embedded as a panel/card, the element itself paints the dark stage; the Home
    Assistant page behind it is never restyled. */
-house3d-panel, house3d-card { display: block; position: relative; width: 100%; height: 100%; background: var(--bg); }
+house3d-panel, house3d-card { display: block; position: relative; width: 100%; height: 100%; background: var(--bg); color: var(--text); color-scheme: dark; }
 /* panel_custom's wrapper has height:auto; the element itself supplies the viewport height. */
 house3d-panel.house3d-panel-view { width: 100%; }
 house3d-panel > #app, house3d-card > #app { height: 100%; }

@@ -23,6 +23,16 @@ const EMBEDDED_CSS = `
 /* Scoped to our element, not :host: the stylesheet is injected into the shadow root that HOLDS
    the card, so :host is Home Assistant's wrapper (hui-card), not <house3d-card>. */
 :is(house3d-card, house3d-panel) { display: block; }
+/* house3d: state the dark stage's text colour in the shadow tree too. :root only matches the
+   document, so without this a light Home Assistant theme leaves inherited black text on our
+   dark blue background (white on macOS, where the user's HA theme is dark). */
+:is(house3d-card, house3d-panel),
+:is(house3d-card, house3d-panel) #app,
+:is(house3d-card, house3d-panel) .card,
+:is(house3d-card, house3d-panel) .card-clip {
+  color: var(--text, #f3f5fa);
+  color-scheme: dark;
+}
 :is(house3d-card, house3d-panel) #app { padding: 0; place-items: stretch; }
 :is(house3d-card, house3d-panel) .card {
   --stage-h: var(--split-start, min(470px, 52%));

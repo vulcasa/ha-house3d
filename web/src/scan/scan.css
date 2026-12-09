@@ -1,12 +1,13 @@
 /* house3d: the "Scan a room" page. Reuses the editor's .btn / .block / .field look where loaded. */
-.scan { max-width: 720px; margin: 0 auto; padding: 16px; color: #e8ecf4; font: 14px/1.45 system-ui, sans-serif; }
+.scan { max-width: 720px; margin: 0 auto; padding: 16px; color: #e8ecf4; color-scheme: dark; font: 14px/1.45 system-ui, sans-serif; }
 .scan-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .scan-bar h1 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0; }
 .scan .block { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
 .scan .block h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9aa4b8; }
 .scan .field { display: grid; gap: 4px; margin-bottom: 10px; }
 .scan .field span { color: #9aa4b8; font-size: 12px; }
-.scan select { background: #141a26; color: inherit; border: 1px solid rgba(255,255,255,.14); border-radius: 10px; padding: 8px; font: inherit; }
+.scan select { background: #141a26; color: var(--text, #e8ecf4); border: 1px solid rgba(255,255,255,.14); border-radius: 10px; padding: 8px; font: inherit; color-scheme: dark; }
+.scan select option { background: #141a26; color: #e8ecf4; }
 .scan .fields { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .scan .btn { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,255,255,.08); color: inherit; border: 1px solid rgba(255,255,255,.12);
   border-radius: 10px; padding: 8px 12px; font: inherit; cursor: pointer; }
