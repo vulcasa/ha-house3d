@@ -22,7 +22,7 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 
 ---
 
-## M0 — Foundation and verification (≈1 day; partly done)
+## M0 — Foundation (≈1 day; partly done)
 
 | ID | Item | Status | Acceptance |
 |---|---|---|---|
@@ -30,8 +30,7 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 | M0.2 | `docs/ARCHITECTURE.md` (entry points, data flow, storage) + `CONTRIBUTING.md` (dev loop, demo, PR rules) | ◻ | A newcomer runs viewer, editor and demo from the doc alone |
 | M0.3 | Issue/PR templates and labels: `data-loss`, `perf`, `ha-compat`, `i18n` | ◻ | Every M1/M2 item exists as an issue with evidence and acceptance |
 | M0.4 | Docs for the new embedding: [`PANEL.zh-CN.md`](PANEL.zh-CN.md), screenshots, README install section | ✅ | Reader can install the card *and* the YAML panel without reading source |
-| M0.5 | **Real-HA smoke checklist** (replaces "works on my machine"): resource appears under Settings → Dashboards → Resources; card fills the panel view; editor overlay covers the page; kiosk hides sidebar/header on HA 2026.x; non-admin user sees the real plan; language follows the user | ◻ | Checklist run on a real HA instance, results recorded per release |
-| M0.6 | Local harness for the embedded build (a page that injects a fake `hass`, optionally delayed) kept in `web/` as a dev fixture | ◻ (an ad-hoc one validated this milestone) | Harness committed and used by the bench and language tests |
+| M0.5 | Local harness for the embedded build (a page that injects a fake `hass`, optionally delayed) kept in `web/` as a dev fixture | ◻ (an ad-hoc one validated this milestone) | Harness committed and used by the bench and language tests |
 
 ---
 
@@ -104,7 +103,7 @@ the panel and editor.
 | ID | Item | Status | Evidence / notes | Effort |
 |---|---|---|---|---|
 | M4.1 | **Native embedding** — `panel.js` registers `<house3d-card>` and `<house3d-panel>`, HA injects `hass`, editor/scan open as overlays, kiosk is same-document, CSS scoped, `setup_dashboard.py` writes the card + module resource | ✅ | [`panel-entry.js`](../web/src/panel-entry.js), [`setup_dashboard.py`](../tools/setup_dashboard.py), [`PANEL.zh-CN.md`](PANEL.zh-CN.md) | — |
-| M4.2 | Embedding follow-ups: real-HA verification (M0.5); tear down editor/scan window listeners and timers on overlay close (one leak per open); card sizing outside a panel view; verify `panel_custom` YAML path on HA 2026.x | ▶ | overlay removal currently only disposes the preview world | 1 d |
+| M4.2 | Embedding follow-ups: tear down editor/scan window listeners and timers on overlay close (one leak per open); card sizing outside a panel view; document the module-URL contract (the actual HA check is M6) | ▶ | overlay removal currently only disposes the preview world | 1 d |
 | M4.3 | HACS packaging: `hacs.json`, frontend resource name, release workflow that builds `dist` and attaches it, `?v=<release tag>` | ◻ | today install needs SSH/Samba + a Python token | 2 d |
 | M4.4 | Photo pipeline as an add-on (Dockerfile + `config.yaml`, host network, GPU notes) or a documented compose file | ◻ | "pip install torch, edit env vars, run a worker by hand" | 3 d |
 | M4.5 | Releases: tags, `CHANGELOG.md`, upgrade notes, screenshots; make "did the update work?" answerable | ◻ | version is a build hash | 0.5 d |
@@ -126,6 +125,19 @@ the panel and editor.
 
 ---
 
+## M6 — Real-HA acceptance (last)
+
+Deliberately last: everything above is built, reviewed and exercised against the demo/harness first,
+then the whole product is accepted on a real Home Assistant. This is a release gate, not an early
+check — if it finds design work, that work goes back into M1/M2 as a priority fix and the checklist
+runs again.
+
+| ID | Item | Status | Acceptance |
+|---|---|---|---|
+| M6.1 | **Real-HA smoke checklist**: the module resource appears under Settings → Dashboards → Resources; the card fills the panel view; the editor and scan overlays cover the page and close cleanly; kiosk hides the sidebar/header on the supported HA release; a non-admin user sees the real plan (not the demo); the UI follows the user's language; `panel_custom` YAML path works; an install → upgrade → reload cycle picks up the new build | ◻ | Run on a real HA instance for every release; results recorded in the release notes; failures block the release |
+
+---
+
 ## Cross-cutting risks
 
 | Risk | Mitigation | Status |
@@ -133,7 +145,7 @@ the panel and editor.
 | The plan lives in an undocumented Lovelace config blob; a future HA may validate or strip unknown keys | keep `house3d_plan_prev`, add JSON export/import, document the path (HA backups include `.storage`); long term a tiny integration with `Store` | ◻ |
 | Fork diverges on panel entry / i18n and can no longer merge upstream | land the 🔀 items first, keep big work on `local/*` branches, rebase monthly, keep `main` = upstream | ✅ branch `feat/panel-zh` |
 | `three` shader patches (the 42→58 fps win) break on upgrade; currently caret range | exact pin + headless shader-compile smoke asserting `fastShaderState` | ◻ 🔀 |
-| Panel CSS or `html` classes leak into Home Assistant | scoped CSS; `html`/`body` rules only on the standalone page; real-HA check in M0.5 | ✅ (verify in M0.5) |
+| Panel CSS or `html` classes leak into Home Assistant | scoped CSS; `html`/`body` rules only on the standalone page; verified on a real HA in M6.1 | ✅ (check in M6.1) |
 | Translation shows English mid-sentence | `t()` templates for dynamic text; missing-key report; zh screenshots in docs | ✅ partial |
 | Photo pipeline needs an NVIDIA GPU most HA boxes lack | remote-worker mode as the default; add-on only for GPU hosts | ◻ |
 
@@ -145,7 +157,7 @@ the panel and editor.
 rollback · M1.8 banner · M1.9 scan lease · M1.10 version from installed build. Exit: no path loses
 a plan or wipes `www`.
 
-**Sprint 2 — finish the product surface (M4.2 + M4.3 + M3.3).** Real-HA checklist · overlay teardown ·
+**Sprint 2 — finish the product surface (M4.2 + M4.3 + M3.3).** Overlay teardown ·
 HACS packaging + release workflow · remaining Chinese strings · M3.4 language change. Exit: install
 and upgrade without SSH; UI fully Chinese; docs/screenshots current.
 
@@ -153,7 +165,10 @@ and upgrade without SSH; UI fully Chinese; docs/screenshots current.
 floors/zones · event-driven state (M2.9) · bench guard · plan format v2 · remove the native-shell residue. Exit: the README's
 fps claims are reproducible in CI; the plan format can evolve; no dead "AI" surface.
 
-Then: M3.6–M3.8 (units/a11y/theme), M4.4 photo add-on, M5.2 editor features.
+Then: M3.6–M3.8 (units/a11y/theme), M4.4 photo add-on, M5.2–M5.3 editor work.
+
+**Release gate — M6.** Only after Sprints 1–3: run the real-HA checklist end to end, record
+results per release, and fix anything it surfaces before tagging.
 
 ---
 
@@ -184,4 +199,4 @@ Fork-only until mature: panel entry, i18n, plan format v2, editor underlay.
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;
 the wall tablet reaches idle with an AC running; two editors cannot silently overwrite each other; a
 corrupt plan is one click from recovery; CI runs build + plan check + a bench guard on every PR; there
-is no feature in the UI that cannot work.
+is no feature in the UI that cannot work; and M6 passes on a real Home Assistant for the release.
