@@ -228,9 +228,10 @@ overruled with one line.
    gained colour or a thermostat at 32 °C now displays what it really is.
 9. **Visual tuning (user request)**: the sun disc sprite was removed (it sat in the sky and
    distracted from the model; the directional light and shadows stay), and lamps were turned down
-   globally: `LAMP_GAIN 0.85`, emissive `0.65 + 1.25·level^0.7` (was `0.8 + 1.7`), bloom strength
-   `0.30` (was `0.34`), bloom threshold `0.95`, tone-mapping exposure `0.98` (was `1.05`). A first
-   pass (0.72/0.22/0.94) read as too dark once the lamps stopped blooming; this is the middle ground. Easy to
+   globally: `LAMP_GAIN 0.58`, emissive `0.33 + 0.60·level^0.7`, hover `0.15`, bloom strength `0.16` at
+   threshold `1.15`, exposure `0.94`. History: 0.85/0.30/0.98 still read as dazzling; a 960×1000
+   night crop measured −41% mean luminance and near-white pixels fell 4,290 → 428 with the final
+   values. `?lamp=0.6` scales it live for taste. Easy to
    tweak back in `lights.js` / `world.js`.
 10. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
    A legacy plan that relied on either will now fail validation (with the recovery page / editor
@@ -394,6 +395,17 @@ overruled with one line.
     the stylesheet into the card's root, and restates the full-bleed layout as `:host` rules
     (`:host #app`, not `:host > #app`, which did not apply in the harness). The standalone page and
     the overlays keep the document path.
+
+45. **Colour is owned by the app, not inherited from Home Assistant.** The viewer is in a shadow
+    root and the overlays on HA's body, so on a light HA theme (the user's Windows Chrome) they
+    inherited black text over our dark stage. `color: var(--text)` and `color-scheme: dark` are now
+    explicit on the host, `#app`, `.card`, `.card-clip` and `.house3d-overlay`; controls inherit,
+    selects/options/inputs get dark defaults. Verified with a forced black body colour: every text
+    node stays `rgb(243,245,250)`, scheme `dark`.
+46. **A debug FPS badge is on by default for now.** `FPS · ms · draw calls` top-right, 0.5 s updates,
+    `?fps=0` hides it; it never wakes the demand-driven loop and shows `—` when idle. Software
+    rasterisers force the low preset and are labelled. The camera-settle shadow-map redraw was
+    removed: shadows are fixed relative to the model, so a stop no longer costs ~675 draw calls.
 
 ## Definition of done (personal product line)
 
