@@ -13,7 +13,7 @@ HACS 后端把这类仓库叫 *plugin*，界面上的类别叫 **Dashboard**（�
 ## 1. 添加自定义仓库
 
 1. 打开 **HACS** → 右上角 **⋮** → **自定义存储库 / Custom repositories**。
-2. URL 填 `https://github.com/kichappa/ha-house3d`。
+2. URL 填 `https://github.com/vulcasa/ha-house3d`。
 3. 类别选 **Dashboard**（不是 Integration，也不是 Theme）。
 4. 点 **添加 / Add**，然后关掉对话框。
 
