@@ -20,18 +20,38 @@ import { setLang, currentLang, onLangChange, tr, forcedLang } from './i18n.js';
 // inside Home Assistant's shadow root. Re-state the essential layout as :host rules for the copy
 // that lives in the shadow tree; the document copy ignores them.
 const EMBEDDED_CSS = `
-:host { display: block; }
-:host #app { padding: 0; place-items: stretch; }
-:host .card {
+/* Scoped to our element, not :host: the stylesheet is injected into the shadow root that HOLDS
+   the card, so :host is Home Assistant's wrapper (hui-card), not <house3d-card>. */
+:is(house3d-card, house3d-panel) { display: block; }
+:is(house3d-card, house3d-panel) #app { padding: 0; place-items: stretch; }
+:is(house3d-card, house3d-panel) .card {
   --stage-h: var(--split-start, min(470px, 52%));
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   width: auto; height: auto; border-radius: 0; box-shadow: none;
 }
-:host .card-clip { border-radius: 0; box-shadow: none; }
-:host .notch { display: none; }
-:host .top { padding: calc(var(--safe-top) + 6px) 18px 0 20px; }
-:host .stage::after { height: calc(var(--safe-top) + 96px); }
+:is(house3d-card, house3d-panel) .card-clip { border-radius: 0; box-shadow: none; }
+:is(house3d-card, house3d-panel) .notch { display: none; }
+:is(house3d-card, house3d-panel) .top { padding: calc(var(--safe-top) + 6px) 18px 0 20px; }
+:is(house3d-card, house3d-panel) .stage::after { height: calc(var(--safe-top) + 96px); }
+:is(house3d-card, house3d-panel) .panel { container-type: inline-size; }
+:is(house3d-card, house3d-panel).split .stage { inset: 0 auto 0 0; width: var(--split-start); height: auto; }
+:is(house3d-card, house3d-panel).split .stage canvas {
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+}
+:is(house3d-card, house3d-panel).split .panel, :is(house3d-card, house3d-panel).split .sheet {
+  inset: calc(var(--safe-top) + 64px) 0 0 var(--split-end);
+  padding-right: max(16px, calc(var(--safe-right) + 6px));
+}
+:is(house3d-card, house3d-panel).split .sheet { padding-left: 20px; padding-right: max(20px, calc(var(--safe-right) + 8px)); }
+:is(house3d-card, house3d-panel).split .devices { margin-right: min(-16px, calc(-6px - var(--safe-right))); padding-right: max(16px, calc(var(--safe-right) + 6px)); }
+:is(house3d-card, house3d-panel).split .panel-toast { left: calc(var(--split-end) + 16px); right: max(16px, var(--safe-right)); }
+:is(house3d-card, house3d-panel).table .stage canvas {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 92%, transparent 100%);
+}
+:is(house3d-card, house3d-panel).table .panel, :is(house3d-card, house3d-panel).table .sheet { top: calc(var(--split-end) + 12px); }
 `;
 
 function injectStyles(host) {
@@ -67,6 +87,7 @@ class House3DPanel extends HTMLElement {
   #route = null;
   #langBar = null;
   #langOff = null;
+  #mirror = null;
 
   set hass(hass) {
     this.#hass = hass || null;
@@ -103,6 +124,16 @@ class House3DPanel extends HTMLElement {
       openEditor: (options) => this.#open('editor', options),
       openScan: (room) => this.#open('scan', { room }),
     };
+    // :host(.split) / :host(.table) need the classes on the element: inside Home Assistant's
+    // shadow root the html-level classes are invisible to the stylesheet.
+    const mirror = () => {
+      for (const name of ['split', 'table', 'lowpower']) this.classList.toggle(name, document.documentElement.classList.contains(name));
+    };
+    mirror();
+    if (!this.#mirror) {
+      this.#mirror = new MutationObserver(mirror);
+      this.#mirror.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    }
     // Normally hass arrives first and mounts at once. The timer keeps the standalone demo and a
     // page that framed the module without Home Assistant working (they get the demo plan).
     this.#mountTimer = setTimeout(() => this.#mount(), 1500);
