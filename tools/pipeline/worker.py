@@ -7,7 +7,7 @@ Home Assistant, and writes the proposal back into the job, where the editor show
   HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=... python worker.py [--once]
   (tools/pipeline/worker.ps1 passes both on from the environment)
 """
-import base64, json, os, pathlib, socket, struct, subprocess, sys, time, traceback, urllib.parse, urllib.request
+import base64, json, os, pathlib, socket, ssl, struct, subprocess, sys, time, traceback, urllib.parse, urllib.request
 from datetime import datetime
 
 URL = os.environ.get("HASS_URL", "http://homeassistant.local:8123").rstrip("/")
@@ -23,9 +23,14 @@ class WS:
     """Minimal websocket client for Home Assistant's /api/websocket (stdlib only)."""
     def __init__(self):
         u = urllib.parse.urlparse(URL)
-        self.s = socket.create_connection((u.hostname, u.port or 80), timeout=60)
+        secure = u.scheme == "https"
+        self.s = socket.create_connection((u.hostname, u.port or (443 if secure else 80)), timeout=60)
+        if secure:
+            self.s = ssl.create_default_context().wrap_socket(self.s, server_hostname=u.hostname)
+        # An add-on talks to http://supervisor/core: its websocket lives under /core.
+        path = "/core/api/websocket" if u.path.rstrip("/").endswith("/core") else "/api/websocket"
         key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall((f"GET /api/websocket HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        self.s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
         hdr = b""
         while b"\r\n\r\n" not in hdr:
