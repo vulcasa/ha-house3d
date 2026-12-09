@@ -1,139 +1,226 @@
 # M6.1 acceptance report — House 3D in the disposable Home Assistant sandbox
 
-- **Run:** 2026-12-09 18:02–18:20 CST (UTC+8), autonomous, read-only sandbox.
+- **Runs:** Run 1 on 2026-12-09 18:02–18:20 CST, Run 2 on 2026-12-09 18:23–18:29 CST (UTC+8), read-only sandbox.
 - **Sandbox:** <http://192.168.2.64:8124/> — Home Assistant **2026.12.1**, container `house3d-ha-sandbox`
-  (`18a8f7dff487…`, `ghcr.io/home-assistant/home-assistant:stable`, started `2026-12-09T05:54:45Z`).
+  (`18a8f7dff487…`), started `2026-12-09T05:54:45Z`.
 - **Accounts:** `house3d-admin` (owner/admin, `zh-Hans`) and `family` (non-admin, `system-users`).
   Passwords and tokens are deliberately not recorded here.
-- **Browser:** headless Chrome 158.0.8127.108 over CDP, 1440×900, SwiftShader; CDP `hassTokens`
-  injection for the owner and the real login form for `family`.
-- **Build at the start:** `7f98b2e03df6` (installed `/local/house3d/`, resource
-  `/local/house3d/panel.js?v=7f98b2e03df6`).
-- **Build at the end:** `56d48934fd3a` (resource `/local/house3d/panel.js?v=56d48934fd3a`).
+- **Browser:** headless Chrome 158.0.8127.108 over CDP, 1440×900 (and 1440×813 for the lead's
+  1184×757 panel measurement), SwiftShader; CDP `hassTokens` injection for the owner; `family` was
+  logged in through the real login form in Run 1 and the still-valid session token was reused in Run 2.
+- **Builds:** Run 1 started on `7f98b2e03df6` and ended on `56d48934fd3a` (another agent installed the
+  blank-page fix mid-run); **Run 2 tested `6b7419738ccc`** (resource `/local/house3d/panel.js?v=6b7419738ccc`),
+  which adds the full-bleed layout fix and the `?lang=` fix, with a seeded plan named **"Sandbox Home"**
+  (`house3d_format: 1`).
 
-> **The sandbox changed while I was testing.** Another agent installed two newer builds during the run:
-> `7f98b2e03df6` → `1eaff8471fbe` (18:05) → `56d48934fd3a` (18:08). Only `/config/www/house3d` and the
-> resource URL changed; the container, HA version and accounts did not. `56d48934fd3a` is built from
-> `feat/blank` commit `3a12aca` *"Fix blank House 3D dashboard inside Home Assistant"*, which is **not on
-> `feat/m6`**. Results below say which build each PASS/FAIL applies to; the release build on `feat/m6`
-> (`7679ccb` → `7f98b2e03df6`) is the one that must pass.
+## Final verdict (after Run 2, build 6b7419738ccc)
 
-## Checklist
+| # | Item | Verdict | Key evidence |
+|---|---|---|---|
+| 1 | Resource registered: one, module | **PASS** | Settings → Dashboards → Resources shows one row `/local/house3d/panel.js?v=6b7419738ccc`, type **JavaScript 模块**; `lovelace/resources/list` agrees. |
+| 2 | `/house-3d` shows header + 3D stage | **PASS** | Fresh tab: header `Sandbox Home`, 3D canvas 1184×960 with WebGL, one info log, no exceptions. |
+| 3 | Card fills the panel view (no letterboxing/strip) | **FAIL** | Letterboxing is fixed (card = view = 1184×844 at 1440×900, 1184×757 at 1440×813), **but the fixed 960 px stage overflows the card and the whole control panel (scenes/rooms/devices) is clipped off-screen** at y≥982. See Run 2. |
+| 4 | Editor overlay opens, covers, plan visible, closes | **PASS** | Overlay 0,0,1440,900, plan 155 shapes, close returns to viewer. |
+| 5 | Scan overlay opens/closes, no console errors | **PASS** | Overlay 0,0,1440,900; closes; no errors. |
+| 6 | Kiosk hides/restores HA sidebar and header | **PASS** | Sidebar 255→0 + `display:none`, header 56→0; restored on second tap. |
+| 7 | Non-admin sees the real plan, cannot save | **PASS** | `family` sees **"Sandbox Home"**, `is_admin: false`; save → `unauthorized`. |
+| 8 | zh-Hans UI Chinese; `?lang=en` English | **PASS** | zh: Chinese UI; en: `appLang=en`, English strings, no Chinese. |
+| 9 | `panel_custom` YAML path | **NOT TESTED** | Needs a `configuration.yaml` edit + restart; sandbox read-only. |
+| 10 | Install → upgrade → reload | **NOT TESTED** | No controlled upgrade performed. |
+| 11 | Corrupt-plan recovery | **NOT TESTED** | Would write `house3d-data`; sandbox read-only. |
+| 12 | Server-side resource/dashboards/configs | **PASS** | Resource matches build; three dashboards/flags; house-3d panel view + `custom:house3d-card`; family reads "Sandbox Home"; scans dashboard `require_admin`. |
+
+**Release status: NOT READY.** The blank page, the 440 px letterboxing, `?lang=en`, and the missing
+real plan are all fixed. One layout regression remains (item 3: the viewer's control panel is
+inaccessible), and items 9–11 are still unexercised. 8 PASS, 1 FAIL, 3 NOT TESTED.
+
+## Run 2 (build 6b7419738ccc)
+
+- **When:** 2026-12-09 18:23–18:29 CST.
+- **HA:** 2026.12.1; **build:** `6b7419738ccc` (`build.txt` and the resource URL match).
+- **Plan store:** `house3d-data` contains `house3d_format: 1`, `house3d_plan.name = "Sandbox Home"`.
+- **Console (fresh tab):** one `[house3d] quality: high` info log, zero exceptions, zero failed
+  requests. (On a reused tab Chrome replays the previous document's old `7f98b2e03df6` log entries via
+  `Log.enable`; those are stale and are **not** errors from this build.)
+- **Screenshots:** `/tmp/m6-shots/02-run2-viewer-fresh.png`, `03-run2-813.png`,
+  `04-run2-editor.png`, `05-run2-scan.png`, `06-run2-kiosk-on.png`, `07-run2-family.png`,
+  `08-run2-en.png`, `08-run2-zh.png`, `01-run2-resources.png`.
+
+### Item 2 — PASS
+
+Fresh tab, 1440×900, owner: `/house-3d` loads (redirects to `/house-3d/house`), plan **"Sandbox Home"**,
+header `Sandbox Home / 0 / 13 盏灯亮着`, 3D canvas 1184×960, `WebGL` true. One info log, no exceptions.
+
+### Item 3 — FAIL (regression): letterboxing fixed, controls clipped
+
+At **1440×900**: `hui-view` and `<house3d-card>` and `.card` are all **1184×844** — the 440 px
+letterboxing is gone. At **1440×813** (the lead's 1184×757 case): all three are **1184×757** — also
+fixed. But the content does not fit:
+
+| Node | 1440×900 | 1440×813 |
+|---|---|---|
+| `.card` / view | 1184×844 | 1184×757 |
+| `.stage` | **1184×960** | **1184×960** |
+| `.panel` | y=**982**, h=16 | y=**982**, h=16 |
+| `.rooms` | y=**1056** | y=**1056** |
+
+`.card-clip` has `overflow: clip`, the page has no scroll (`body.scrollHeight = 900`), so the scenes,
+rooms and device controls are entirely off-screen and unreachable. The screenshot shows only the 3D
+model and the header.
+
+**Why:** the card lives in `hui-card`'s shadow root and the full stylesheet is mirrored into that root.
+The base `.stage` rule applies, but the split-layout rules are written as `html.ios.split .stage` /
+`html.ios.split .panel`; a shadow tree cannot match an `html` ancestor outside it, so they never apply.
+Verified in the page:
+
+```js
+stage.matches('html.ios.split .stage')  // false
+panel.matches('html.ios.split .panel')  // false
+stage.getRootNode() !== document        // true
+// stage 1184×960, panel top 926px, --split-start 960px
+```
+
+The result is a full-width, 960 px-tall stage with the panel positioned at `top ≈ 926` inside an
+844/757 px clip. Fix by giving the shadow copy host-based layout rules (`:host(.split) …`) or by
+setting the split class/state on the card itself, so the stage takes the card's height and the panel
+stays visible. Evidence: `/tmp/m6-shots/evidence/run2-rootcause.json`, `run2-fresh.json`, `run2-813.json`.
+
+### Item 4 — PASS
+
+Gear (`编辑户型与设备`) opens `.house3d-overlay[data-mode=editor]` at **0,0,1440,900**, `position: fixed`,
+z-index 2147483000; the plan SVG is 1440×784 with 155 shapes; `关闭` removes the overlay and the viewer
+returns. No errors. Screenshot `04-run2-editor.png`.
+
+### Item 5 — PASS
+
+Camera (`拍照扫描`) opens `.house3d-overlay[data-mode=scan]` at **0,0,1440,900**, `position: fixed`;
+`← 返回仪表盘` closes it; no console errors. Screenshot `05-run2-scan.png`.
+
+### Item 6 — PASS
+
+Before: sidebar `flex`/255 px, HA header `block`/56 px, `--ha-sidebar-width: calc(256px + 0px)`.
+After full-screen: sidebar `none`/0, header `none`/0, kiosk stylesheet present, var `0px`. Second tap:
+sidebar `flex`/255, header `block`/56, stylesheet removed. Screenshot `06-run2-kiosk-on.png`.
+
+### Item 7 — PASS
+
+Using the `family` session created by Run 1's real login form (token still valid): `auth/current_user`
+→ `Family`, `is_admin: false`, `is_owner: false`. The viewer shows **"Sandbox Home"** (not "Demo Home"),
+the sidebar lists **House 3D**, and the scan dashboard is absent. `lovelace/config` for `house3d-data`
+returns the seeded plan; a save of that same config as `family` returns:
+
+```json
+{ "code": "unauthorized", "message": "Unauthorized" }
+```
+
+Screenshot `07-run2-family.png`; evidence `run2-family.json`, `run2-family-save.json`.
+
+### Item 8 — PASS
+
+- `?lang=zh`: `appLang=zh-Hans`, `dataset.lang=zh`, Chinese UI (`一层`, `盏灯亮着`, `全部开启`).
+- `?lang=en`: even though `hass.language=zh-Hans`, `appLang=en`, `storedLang=en`, `dataset.lang=en`,
+  `chinese=false`, and the UI is English (`lights on`, `All on`, `All off`, `Whole home · 0 of 13 on`).
+  Plan/room names remain user data (English), as designed.
+
+Screenshots `08-run2-zh.png`, `08-run2-en.png`; evidence `run2-admin.json`.
+
+### Item 1 / 12 — PASS
+
+Resources: UI shows one row `/local/house3d/panel.js?v=6b7419738ccc` (type module); WS returns the same
+single entry. Dashboards: `house-3d` (sidebar, non-admin), `house3d-data` (hidden, non-admin),
+`house3d-scans` (hidden, `require_admin: true`). `lovelace/config` for `house-3d`: one `type: panel`
+view with `custom:house3d-card`. `house3d-data` is readable by `family` (the "Sandbox Home" plan) but
+not writable (`unauthorized`); the scans dashboard is admin-only. The HA 2026.12.1 caveat from Run 1
+still applies: `require_admin` is not enforced on the `lovelace/config` websocket read, only on save.
+
+## Run 1 (build 7f98b2e03df6) — original checklist, for the record
+
+Run 1 started on `7f98b2e03df6`; another agent installed `1eaff8471fbe` (18:05) and `56d48934fd3a`
+(18:08) mid-run. The original table below records that state. Items 2, 3, 7 and 8 are superseded by
+Run 2; items 4–6 were only reachable on the fix build.
 
 | # | Item | Result | Evidence |
 |---|---|---|---|
-| 1 | Resource registered in Settings → Dashboards → Resources: one, module | **PASS** | UI (`/config/lovelace/resources`) shows exactly one row: `/local/house3d/panel.js?v=56d48934fd3a`, type **JavaScript 模块** (module). `lovelace/resources/list` returns the same single entry (`type: "module"`). Screenshot `/tmp/m6-shots/01-resources.png`. |
-| 2 | `/house-3d` opens and shows the House 3D view (header + 3D stage) | **FAIL on the release build `7f98b2e03df6`** — **PASS on the in-sandbox fix `56d48934fd3a`** | Release build: blank card, card rect **0×0**, `#app` empty; console errors below; screenshot `/tmp/m6-shots/02-blank-7f98b2e03df6.png`. Fix build: header `Demo Home` + `0 / 13 盏灯亮着`, 3D canvas **440×408**, WebGL true, plan `Demo Home`; screenshot `/tmp/m6-shots/02-house-3d-viewer.png`. |
-| 3 | Card fills the panel view (no letterboxing/strip) | **FAIL** | Viewport 1440×900; the HA panel area (`hui-view`) is **1184×844** at (256,56) and the `<house3d-card>` host is 1184×844, but the inner `.card` is **440×800** at (628,78) — centred with ~365 px empty on each side. `.stage` is 440×408. Computed `.card { width: 440px; max-width: 100% }`; `?platform=web` does not change it (still 440 px). Screenshot `/tmp/m6-shots/03-card-size.png`; `/tmp/m6-shots/evidence/check3b.json`. |
-| 4 | Editor overlay: gear opens it, it covers the page, plan visible, closing returns to the viewer | **PASS** (on `56d48934fd3a`) | Gear (`aria-label="编辑户型与设备"`) → `.house3d-overlay[data-mode=editor]` rect **0,0,1440,900**, `position: fixed`, inset 0, z-index 2147483000; plan SVG 1440×784 with 155 shapes. Close (`关闭`) removes the overlay, clears `mode-editor`, viewer visible again. No console errors. Screenshot `/tmp/m6-shots/04-editor-overlay.png`. |
-| 5 | Scan overlay opens (camera button) and closes; no console errors | **PASS** (on `56d48934fd3a`) | Camera (`aria-label="拍照扫描"`) → `.house3d-overlay[data-mode=scan]` rect **0,0,1440,900**, `position: fixed`; scan page text in Chinese; `← 返回仪表盘` closes it and the viewer returns. No console errors or failed requests. Screenshot `/tmp/m6-shots/05-scan-overlay.png`. |
-| 6 | Kiosk hides HA's sidebar/header and toggling back restores them | **PASS** (on `56d48934fd3a`) | Before: sidebar `display:flex`, width **255**; HA header `display:block`, height **56**; `--ha-sidebar-width: calc(256px + 0px)`. After the full-screen button: sidebar `display:none`, width **0**; header `display:none`, height **0**; kiosk stylesheet present; var **0px**. After a second tap: sidebar flex/255, header block/56, var restored, kiosk stylesheet removed. Screenshots `/tmp/m6-shots/06-kiosk-on.png`, `06-kiosk-off.png`. |
-| 7 | Non-admin `family`: can log in, sees the House 3D dashboard and the real plan, cannot save | **FAIL** (login/permissions pass; real plan fails) | Real login form succeeded: user `Family`, `is_admin: false`, `is_owner: false`; sidebar lists **House 3D** and not the scan dashboard; card renders. But the plan is **"Demo Home"**, not a real plan: `house3d-data` has no stored config (`config_not_found`, "No config found."), so the app falls back to the bundled demo. No plan is stored in this sandbox, and the brief forbids plan edits, so the "real plan" sub-check cannot pass here (fixture gap, not permissions). Save refusal is correct: `lovelace/config/save` as `family` → `{ "code": "unauthorized", "message": "Unauthorized" }` (HA's handler is `@require_admin`); `saveStoredPlan` also checks `hass.user.is_admin`. Screenshot `/tmp/m6-shots/07-family-viewer.png`. |
-| 8 | Language: `house3d-admin` is zh-Hans and the UI is Chinese; `?lang=en` renders English | **FAIL** (zh passes, `?lang=en` does not) | zh: `hass.language = zh-Hans`, UI Chinese (`一层 / 全部 / 整屋 / 盏灯亮着 …`), `#app[lang=zh-Hans]`; screenshot `/tmp/m6-shots/08-zh-Hans.png`. `?lang=en`: URL keeps `?lang=en`, `localStorage['house3d.lang'] = "en"`, but `document.documentElement.dataset.lang = "zh"` and **all UI text stays Chinese** (no English words). Cause: `panel-entry.js` calls `setLang(hass.language)` when HA hands over `hass`, after the module has resolved `?lang`, so zh-Hans overrides en. Screenshot `/tmp/m6-shots/08-en.png`; `/tmp/m6-shots/evidence/check8b.json`. |
-| 9 | `panel_custom` YAML path | **NOT TESTED** | Would require a `configuration.yaml` edit and an HA restart; the sandbox was read-only for this run. |
-| 10 | Install → upgrade → reload cycle | **NOT TESTED** | Read-only run; I did not perform a controlled upgrade. (I observed another agent's installs and the resource URL following the build, but that is not an acceptance test.) |
-| 11 | Corrupt plan recovery from `house3d_plan_prev` | **NOT TESTED** | Would write `house3d-data`; the sandbox must not be changed. There is no stored plan to corrupt anyway. |
-| 12 | Server-side: resource, dashboards, dashboard configs, plan read by `family`, `house3d-scans` admin-only | **PASS** (with one platform caveat) | `lovelace/resources/list`: exactly one, `module`, `?v=56d48934fd3a` = `build.txt`. `lovelace/dashboards/list`: `house-3d` (sidebar, non-admin), `house3d-data` (hidden, non-admin), `house3d-scans` (hidden, **require_admin: true**). `lovelace/config` `house-3d`: one `type: panel` view with `custom:house3d-card`. `house3d-data`: `config_not_found` (no plan stored) and the same answer for `family` (read allowed, nothing to read); family save → `unauthorized`. `house3d-scans`: family is redirected from `/house3d-scans` to `/home/overview` by the frontend. Caveat: HA 2026.12.1 does not enforce `require_admin` on the `lovelace/config` websocket *read* (only on save), so a non-admin with a websocket client can read scan-job data if it is ever stored there — an HA platform behaviour, not a House 3D change. |
+| 1 | Resource registered: one, module | **PASS** | One row, `type: module` (URL tracked the installed build). |
+| 2 | `/house-3d` shows header + 3D stage | **FAIL on `7f98b2e03df6`**, PASS on `56d48934fd3a` | Blank card (0×0, empty `#app`) on the release build; rendered after the fix. Console below. |
+| 3 | Card fills the panel view | **FAIL** | Card 1184×844 but inner `.card` 440×800 centred; `.stage` 440×408. |
+| 4 | Editor overlay | **PASS** (on `56d`) | Full-page overlay, plan visible, clean close. |
+| 5 | Scan overlay | **PASS** (on `56d`) | Full-page overlay, clean close, no errors. |
+| 6 | Kiosk | **PASS** (on `56d`) | Sidebar 255→0, header 56→0; restored. |
+| 7 | Non-admin real plan | **FAIL** | Login and save refusal passed, but `house3d-data` was empty → "Demo Home". |
+| 8 | Language | **FAIL** | zh worked; `?lang=en` was overridden by `hass.language`. |
+| 9–11 | — | **NOT TESTED** | Read-only sandbox. |
+| 12 | Server-side | **PASS** | Resource/dashboards/configs as designed. |
 
-**Tally:** 5 PASS (1, 4, 5, 6, 12), 4 FAIL (2, 3, 7, 8), 3 NOT TESTED (9, 10, 11). Items 4–6
-could only be exercised on the fix build; on the release build they were unreachable because the card
-was blank.
+**Run 1 blank-page evidence (build `7f98b2e03df6`):**
 
-## Blocking issues
+```
+error: D: 户型 "demo" 不是有效的 JSON：Unexpected token '<', "<!DOCTYPE "... is not valid JSON
+    at ho (/local/house3d/assets/icons-C9uKtq6l.js:1:18683)
+    at async Zo (/local/house3d/assets/main-DGpjHS_P.js:12:50350)
 
-1. **Blank `/house-3d` on the release build (headline).** On `7f98b2e03df6` the card mounts but
-   renders nothing: `<house3d-card>` is 0×0, `#app` is an empty `<div>`, and the module throws.
+Uncaught (in promise) TypeError: Cannot read properties of null (reading 'replaceChildren')
+    at rt (/local/house3d/assets/main-DGpjHS_P.js:12:50054)
+    at Zo (/local/house3d/assets/main-DGpjHS_P.js:12:50372)
+```
 
-   ```
-   error: D: 户型 "demo" 不是有效的 JSON：Unexpected token '<', "<!DOCTYPE "... is not valid JSON
-       at ho (/local/house3d/assets/icons-C9uKtq6l.js:1:18683)
-       at async Zo (/local/house3d/assets/main-DGpjHS_P.js:12:50350)
+`document.getElementById('app')` was `null` while `card.querySelector('#app')` existed (shadow root);
+`GET /house-3d/plans/demo.json` returned **200 `text/html`** (HA's SPA fallback). Screenshot
+`/tmp/m6-shots/02-blank-7f98b2e03df6.png`, captured by replaying the sandbox's own
+`/config/www/house3d.backup-7f98b2e03df6` through CDP request interception.
 
-   Uncaught (in promise) TypeError: Cannot read properties of null (reading 'replaceChildren')
-       at rt (/local/house3d/assets/main-DGpjHS_P.js:12:50054)
-       at Zo (/local/house3d/assets/main-DGpjHS_P.js:12:50372)
-   ```
+## Blocking issues (after Run 2)
 
-   DOM on the failing build: `document.getElementById('app')` → `null`, while
-   `card.querySelector('#app')` → an empty div (the card lives in `hui-card`'s shadow root).
-   The plan request resolves the wrong URL: `./plans/demo.json` from `/house-3d/house` becomes
-   `GET /house-3d/plans/demo.json` → **200 `text/html`** (HA's SPA fallback), so `res.json()` throws.
-   Screenshot `/tmp/m6-shots/02-blank-7f98b2e03df6.png`.
+1. **The viewer's control panel is clipped off-screen (item 3).** The letterboxing is fixed, but the
+   stage is 960 px tall inside an 844/757 px card and the panel starts at y=982. The 3D model fills the
+   panel; the scenes, rooms and device controls cannot be reached. This is a release blocker.
+2. **Items 9–11 are still not tested** (`panel_custom` YAML + restart, install/upgrade/reload,
+   corrupt-plan recovery). They need a disposable sandbox where config/restart/data writes are allowed.
 
-   The fix is already committed on `feat/blank` as **`3a12aca`** and installed here as `56d48934fd3a`:
-   it publishes the card's `#app` and the `panel.js` base to `main.js`/`config.js` and mirrors the
-   stylesheet into the shadow root. With it the page renders (screenshot
-   `/tmp/m6-shots/02-house-3d-viewer.png`) and the release blocker becomes "land the fix, rebuild,
-   re-run this checklist on `feat/m6`".
-
-2. **The card does not fill the panel view.** The card host fills 1184×844, but the inner `.card`
-   stays 440×800 and is centred instead of stretching to the panel. Item 3.
-
-3. **`?lang=en` is ignored.** `localStorage` says `en`, the UI stays Chinese because
-   `setLang(hass.language)` runs after the module resolved the query. Item 8.
-
-4. **No real plan is stored, so the non-admin "real plan" test cannot pass.** `house3d-data` is empty
-   (`config_not_found`); the viewer shows the bundled demo. The M6.1 fixture needs a plan saved once
-   as admin before the `family` check; item 7 and the "plan readable by family" half of item 12 are
-   blocked by this, not by permissions.
-
-5. **Three checklist items were not exercised** (9 `panel_custom` YAML, 10 upgrade cycle, 11 corrupt
-   plan recovery). They need a disposable sandbox where config edits/restarts/data writes are allowed.
+The blank page, 440 px letterboxing, `?lang=en` and the missing real plan are **fixed** in
+`6b7419738ccc`.
 
 ## What the lead should fix before release
 
-1. **Land `3a12aca` on `feat/m6`** (merge `feat/blank` or cherry-pick), rebuild `web/dist`, run the
-   install + `setup_dashboard.py` sequence, and confirm the resource `?v=` equals `build.txt` and the
-   page has no console errors. Re-run items 2 and 4–8 on that build.
-2. **Make `.card` fill a panel view** (width 100% when it is inside `<house3d-card>`/`<house3d-panel>`;
-   keep the 440 px phone shape only for the standalone/phone layout). Item 3 currently fails at
-   1440×900.
-3. **Fix the language precedence**: an explicit `?lang=` must not be overwritten by
-   `hass.language` on mount (apply `?lang` after, or skip `setLang(hass.language)` when the query is
-   present). Item 8.
-4. **Seed a real plan** in `house3d-data` on the sandbox (save once as `house3d-admin`), then re-run
-   the `family` check: it must show the real plan, not demo, and still be refused on save.
-5. **Run items 9–11** on a disposable sandbox: YAML `panel_custom` + restart, install/upgrade/reload
-   with the `?v=` change, and corrupt-plan recovery from `house3d_plan_prev`.
-6. Consider the `house3d-scans` read exposure: HA only enforces `require_admin` for the frontend and
-   for writes. If scan jobs are sensitive, do not rely on the dashboard flag for read protection.
+1. **Fix the shadow-root layout for real:** make the split/stack rules apply inside the card's shadow
+   root (host-based selectors such as `:host(.split) .stage`, or move the layout class onto the card),
+   keep the stage at the card's height, and keep `.panel` in the visible area. Verify at 1440×900 and
+   1440×813 that `.stage`, `.panel` and `.rooms` are inside `.card-clip` and the controls are usable.
+2. **Run items 9–11** in a disposable sandbox and record the results in this report.
+3. **Re-run items 2, 3, 7, 8** on the final build (the other fixes are confirmed and need no rework).
 
 ## Notes and minor observations
 
-- No failed requests, no 4xx/5xx and no console exceptions on `56d48934fd3a` during the viewer,
-  editor, scan and kiosk checks (only two `[house3d] quality: high` info logs).
-- On one load the "Home Assistant 连接中断 · 显示最后已知状态" bar appeared although
-  `hass.connection.connected` was true; four later samples had it hidden, so it looks like a startup
-  race, not a persistent failure. Not counted as a failed item.
-- `house-3d` is a panel view with `custom:house3d-card`; `house3d-data` and `house3d-scans` are
-  storage dashboards with no views yet (they are used as key/value stores), as designed.
-- The resource URL and `build.txt` matched at the end (`56d48934fd3a`); during the other agent's
-  installs the resource followed the build only after `setup_dashboard.py` was re-run, which is the
-  documented order (install first, then refresh the resource).
+- On the 6b7419738ccc build the console is clean in a fresh tab. The old `7f98b2e03df6` error visible in
+  a reused tab is Chrome replaying the previous document's log entries; it is not produced by the new
+  build.
+- `?lang=en` now wins over `hass.language`; plan/room names stay as user data in both languages.
+- `house-3d` is a panel view with `custom:house3d-card`; `house3d-data` and `house3d-scans` are storage
+  dashboards with no views (used as key/value stores), as designed.
+- The resource URL and `build.txt` match at the end of Run 2 (`6b7419738ccc`). Install first, then
+  `setup_dashboard.py`, as documented.
 
 ## Evidence
 
-Screenshots (outside the repo):
+Run 2 screenshots:
 
 | Path | What |
 |---|---|
-| `/tmp/m6-shots/01-resources.png` | Settings → Dashboards → Resources, one module row |
-| `/tmp/m6-shots/01-dashboards.png` | the three House 3D dashboards and their flags |
-| `/tmp/m6-shots/02-blank-7f98b2e03df6.png` | blank `/house-3d` on the release build |
-| `/tmp/m6-shots/02-house-3d-viewer.png` | viewer on `56d48934fd3a` (header + 3D stage) |
-| `/tmp/m6-shots/03-card-size.png` | 440 px card inside a 1184 px panel area |
-| `/tmp/m6-shots/04-editor-overlay.png` | editor overlay covering the page |
-| `/tmp/m6-shots/05-scan-overlay.png` | scan overlay |
-| `/tmp/m6-shots/06-kiosk-on.png`, `06-kiosk-off.png` | sidebar/header hidden and restored |
-| `/tmp/m6-shots/07-family-viewer.png` | `family` sees House 3D (demo plan) |
-| `/tmp/m6-shots/08-zh-Hans.png`, `08-en.png` | Chinese UI; `?lang=en` still Chinese |
+| `/tmp/m6-shots/01-run2-resources.png` | one module row, `?v=6b7419738ccc` |
+| `/tmp/m6-shots/02-run2-viewer-fresh.png` | 3D stage filling the panel; controls clipped (item 3) |
+| `/tmp/m6-shots/03-run2-813.png` | same at 1440×813 / panel 1184×757 |
+| `/tmp/m6-shots/04-run2-editor.png` | editor overlay |
+| `/tmp/m6-shots/05-run2-scan.png` | scan overlay |
+| `/tmp/m6-shots/06-run2-kiosk-on.png`, `06-run2-kiosk-off.png` | kiosk on/off |
+| `/tmp/m6-shots/07-run2-family.png` | `family` sees "Sandbox Home" |
+| `/tmp/m6-shots/08-run2-zh.png`, `08-run2-en.png` | Chinese and English UI |
 
-Machine-readable captures: `/tmp/m6-shots/evidence/` (`replay-old.json`, `replay-plans.json`,
-`ui-checks.json`, `check1b.json`, `check3b.json`, `check8b.json`, `family-login.json`,
-`family-ws.json`, `family-scans.json`, `offline-check.json`).
+Run 1 screenshots: `/tmp/m6-shots/01-resources.png`, `02-blank-7f98b2e03df6.png`,
+`02-house-3d-viewer.png`, `03-card-size.png`, `04-editor-overlay.png`, `05-scan-overlay.png`,
+`06-kiosk-on.png`, `06-kiosk-off.png`, `07-family-viewer.png`, `08-zh-Hans.png`, `08-en.png`.
 
-How the release-build blank was captured without touching the sandbox: the container keeps
-`/config/www/house3d.backup-7f98b2e03df6`; I replayed those bytes over CDP `Fetch` request
-interception (the installed build and the resource stayed untouched), then loaded `/house-3d` with the
-owner token. The plan request was captured directly as `GET /house-3d/plans/demo.json` → 200
-`text/html`.
+Machine-readable captures: `/tmp/m6-shots/evidence/` — Run 2 (`run2-admin.json`, `run2-fresh.json`,
+`run2-813.json`, `run2-rootcause.json`, `run2-family.json`, `run2-family-save.json`,
+`run2-resources.json`, `run2-ws-state.json`, `run2-ws2.json`) and Run 1 (`replay-old.json`,
+`replay-plans.json`, `ui-checks.json`, `check1b.json`, `check3b.json`, `check8b.json`,
+`family-login.json`, `family-ws.json`, `family-scans.json`, `offline-check.json`).
