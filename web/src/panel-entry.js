@@ -16,6 +16,11 @@
 import css from './style.css?inline';
 import { setLang, currentLang, onLangChange, tr, forcedLang } from './i18n.js';
 
+// A single-file HACS build inlines main.js into this module, so its top-level code is evaluated
+// when the bundle loads — before Home Assistant has created <house3d-card>. Tell it not to boot
+// itself here; #mount calls start() with the card's own mount point once the element is connected.
+window.__HOUSE3D_EMBEDDED__ = true;
+
 // The full-bleed layout in style.css is keyed off `html.ios` / `html.split`, which do not exist
 // inside Home Assistant's shadow root. Re-state the essential layout as :host rules for the copy
 // that lives in the shadow tree; the document copy ignores them.
@@ -172,10 +177,12 @@ class House3DPanel extends HTMLElement {
     // dashboard's route (/house-3d/plans/demo.json is Home Assistant's HTML fallback).
     window.__HOUSE_BOOT__ = { ...(window.__HOUSE_BOOT__ || {}), app: this.#app };
     window.__HOUSE3D_BASE__ = new URL('.', import.meta.url).href;
-    import('./main.js').catch((error) => {
-      this.#app.textContent = `House 3D could not start: ${error?.message || error}`;
-      console.error('[house3d] panel failed to start', error);
-    });
+    import('./main.js')
+      .then((module) => module.start(this.#app))
+      .catch((error) => {
+        this.#app.textContent = `House 3D could not start: ${error?.message || error}`;
+        console.error('[house3d] panel failed to start', error);
+      });
   }
 
   disconnectedCallback() {

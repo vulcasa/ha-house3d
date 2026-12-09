@@ -82,6 +82,15 @@ the card its live `hass` object directly — there is no iframe. The same module
 Run both commands again after updating: HA caches `/local` for 31 days, so `panel.js` is requested
 with a new `?v=` each build.
 
+### HACS (no build step)
+
+For a production install, add `https://github.com/kichappa/ha-house3d` as a custom repository with
+category **Dashboard**, install **House 3D**, then add the `custom:house3d-card` card. HACS
+downloads the single release asset `house3d.js` (no chunks, no CSS files, no `/local/house3d/`) and
+registers it as a frontend module. A step-by-step Chinese walkthrough — resource path, card and
+`panel_custom` setups, upgrades, uninstall and the bundled first-run demo — is in
+[docs/HACS.zh-CN.md](docs/HACS.zh-CN.md).
+
 This fork also ships a Chinese interface: it follows the Home Assistant user's language, and
 `?lang=zh` / `?lang=en` overrides it. All strings live in `web/src/i18n.js`; see
 [docs/PANEL.zh-CN.md](docs/PANEL.zh-CN.md) for how to add a translation.

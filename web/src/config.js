@@ -1,5 +1,10 @@
 import { loadPlanOutcome, getHass, PLAN_FORMAT } from './ha.js';
 import { tr, t } from './i18n.js';
+// house3d (HACS): the demo plan travels inside the JavaScript bundle. A HACS frontend install
+// downloads only house3d.js, so there is no plans/demo.json next to it; the first launch must
+// not depend on a fetch that would 404. The normal build imports the same file, so all builds
+// show the same demo and the public copy stays the source of truth.
+import demoPlan from '../public/plans/demo.json' with { type: 'json' };
 
 // Loads and normalises a floor plan ("home.json"). Everything the 3D scene and the UI
 // know about the apartment comes from this one document, so swapping the file swaps the home.
@@ -177,6 +182,12 @@ export function warningText(warning) {
   return key ? t(key, warning) : '';
 }
 
+/** A copy of the demo plan that came with the bundle. The editor edits the plan it loads, so
+ *  never hand out the imported module object itself. */
+function bundledDemoPlan() {
+  return typeof structuredClone === 'function' ? structuredClone(demoPlan) : JSON.parse(JSON.stringify(demoPlan));
+}
+
 // The plan exactly as written on disk (the editor works on this form).
 export async function loadRawConfig() {
   const boot = window.__HOUSE_BOOT__;
@@ -192,6 +203,10 @@ export async function loadRawConfig() {
     }
   }
   const plan = (boot?.plan !== 'custom' && boot?.plan) || new URLSearchParams(location.search).get('plan') || 'demo';
+  // house3d (HACS): the first launch (nothing stored yet) and ?plan=demo use the demo plan that
+  // was compiled into this module. HACS installs only house3d.js, so fetching plans/demo.json
+  // there would be a 404 and the demo would never appear.
+  if (plan === 'demo') return migrate(bundledDemoPlan(), demoPlan.version ?? 0);
   // panel-entry publishes the panel.js directory (e.g. /local/house3d/): a URL relative to the
   // current page would resolve against the dashboard route (/house-3d/plans/...) instead.
   const base = window.__HOUSE3D_BASE__ || './';

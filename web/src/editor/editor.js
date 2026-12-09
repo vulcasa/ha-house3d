@@ -2,7 +2,7 @@
 // things around on, an inspector for the selected item, a live 3D preview and the links to
 // real devices. On a phone the same pieces are laid out for a finger: the plan fills the
 // screen, the inspector is a sheet from the bottom, pinch zooms and drag pans.
-import './editor.css';
+import editorCss from './editor.css?inline';
 import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES } from '../config.js';
 import { createWorld } from '../three/world.js';
 import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
@@ -134,7 +134,20 @@ const K = MAC
 
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item';
 
+// house3d: the stylesheet travels inside the module (`?inline`) instead of as a separate file,
+// so a build that ships one JavaScript file has no side-car CSS to fetch. The editor is a
+// document-level overlay, so one <style> in the document head covers it; inject it once.
+const EDITOR_STYLE_ID = 'house3d-editor-style';
+function injectEditorCss() {
+  if (document.getElementById(EDITOR_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = EDITOR_STYLE_ID;
+  style.textContent = editorCss;
+  document.head.appendChild(style);
+}
+
 export async function bootEditor(root, options = {}) {
+  injectEditorCss();
   leaveEditor = options.onLeave || null;
   // house3d: everything this boot adds to the window or schedules is registered here, so closing
   // the overlay can give it all back. panel-entry calls the dispose() this returns (also from

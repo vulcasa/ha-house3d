@@ -2,7 +2,7 @@
 // Home Assistant), upload them to HA's media folder and queue a scan job. A worker on the PC
 // with the GPU (tools/pipeline/worker.py) turns them into a proposed plan update, which shows
 // up here and in the editor for review.
-import './scan.css';
+import scanCss from './scan.css?inline';
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { currentLang, t, tr } from '../i18n.js';
@@ -79,7 +79,19 @@ async function shrink(file) {
   }
 }
 
+// house3d: scan.css is inlined into the module (no separate stylesheet to fetch), and the scan
+// page is a document-level overlay, so it needs one <style> in the document head.
+const SCAN_STYLE_ID = 'house3d-scan-style';
+function injectScanCss() {
+  if (document.getElementById(SCAN_STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = SCAN_STYLE_ID;
+  style.textContent = scanCss;
+  document.head.appendChild(style);
+}
+
 export async function bootScan(root, options = {}) {
+  injectScanCss();
   const hass = getHass();
   // house3d: closing the overlay gives all of this back (panel-entry calls the dispose() below).
   let disposed = false;

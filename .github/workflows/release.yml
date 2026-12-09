@@ -1,0 +1,57 @@
+name: Release
+
+# HACS downloads the asset of a published GitHub release. Tag vX.Y.Z, let this workflow build
+# web/dist-hacs/house3d.js and attach it; HACS then copies that one file to
+# /config/www/community/ha-house3d/ and registers it as a module resource.
+#
+# A draft or pre-release is not offered to HACS users by default, so tag a plain vX.Y.Z.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish house3d.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: web
+
+      - name: Build the single-file HACS bundle
+        run: npm run build:hacs
+        working-directory: web
+
+      # The contract with HACS is exactly one file: no chunks, no CSS, no plans/. Fail the
+      # release here rather than publish an install that asks for missing files at runtime.
+      - name: Check the bundle is one self-contained file
+        run: |
+          set -eu
+          test -s dist-hacs/house3d.js
+          count=$(find dist-hacs -type f | wc -l)
+          test "$count" -eq 1
+          if grep -qE 'assets/[A-Za-z0-9_-]+\.(js|css)' dist-hacs/house3d.js; then
+            echo "bundle still references separate asset files" >&2
+            exit 1
+          fi
+          ls -l dist-hacs/house3d.js
+          gzip -9 -c dist-hacs/house3d.js | wc -c
+
+      - name: Create or update the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-hacs/house3d.js
+          fail_on_unmatched_files: true
+          generate_release_notes: true

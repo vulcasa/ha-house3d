@@ -7,6 +7,7 @@
     "dev:demo": "vite --open /demo.html",
     "build": "vite build",
     "build:demo": "vite build --config vite.demo.config.js",
+    "build:hacs": "vite build --config vite.hacs.config.js",
     "preview:demo": "vite preview --outDir dist-demo"
   },
   "dependencies": {

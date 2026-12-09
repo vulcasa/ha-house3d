@@ -21,16 +21,11 @@ const STAGE_INSETS = [62, 50]; // header above, panel overlap below
 // wall-sink lives in three/, edited elsewhere; the intro is the part this entry point can skip).
 const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
 
-// house3d: when embedded as a card, panel-entry passes the mount point because `#app` lives in
-// Home Assistant's shadow root, where document.getElementById() cannot find it.
-const app = window.__HOUSE_BOOT__?.app || document.getElementById('app');
-if (isPhone) document.documentElement.classList.add('ios');
-
-// ?safeTop=62&safeBottom=34 stands in for a phone's safe areas when its layout is looked at in a browser.
-for (const edge of ['top', 'bottom']) {
-  const px = Number(new URLSearchParams(location.search).get(edge === 'top' ? 'safeTop' : 'safeBottom'));
-  if (isPhone && px) document.documentElement.style.setProperty(`--safe-${edge}-preview`, `${px}px`);
-}
+// house3d: the mount point. Resolved in start(), not when this module is evaluated: a single-file
+// HACS build inlines this module into panel-entry, where the top-level code runs before the card
+// element exists (and before Home Assistant creates it). panel-entry calls start(<its #app>) once
+// the element is connected; the standalone page has no boot app and lets start() find #app.
+let app = null;
 
 // Height of the status bar / Dynamic Island on a phone; 0 everywhere else.
 function safeAreaTop() {
@@ -411,13 +406,38 @@ function savedLevel(config) {
 
 initWake(); // Browser Mod's black screen: wake it from inside this frame, never act on the wake-up tap
 
-const mode = window.__HOUSE_BOOT__?.mode || new URLSearchParams(location.search).get('mode') || 'panel';
-if (mode === 'editor') {
-  document.documentElement.classList.add('mode-editor');
-  import('./editor/editor.js').then((m) => m.bootEditor(app)).catch((e) => fatal('Editor failed to start', e));
-} else if (mode === 'scan') {
-  document.documentElement.classList.add('mode-scan');
-  import('./scan/scan.js').then((m) => m.bootScan(app)).catch((e) => fatal('Scan page failed to start', e));
-} else {
-  boot();
+let started = false;
+
+/**
+ * Mount the app. `mount` is the element to render into when embedded (panel-entry passes the card's
+ * own #app, which lives in Home Assistant's shadow root); the standalone page passes nothing and
+ * the page's #app is used. Only the first call does anything, so a second card/resource cannot
+ * create a second 3D world.
+ */
+export function start(mount) {
+  if (started) return;
+  started = true;
+  app = mount || window.__HOUSE_BOOT__?.app || document.getElementById('app');
+  if (isPhone) document.documentElement.classList.add('ios');
+
+  // ?safeTop=62&safeBottom=34 stands in for a phone's safe areas when its layout is looked at in a browser.
+  for (const edge of ['top', 'bottom']) {
+    const px = Number(new URLSearchParams(location.search).get(edge === 'top' ? 'safeTop' : 'safeBottom'));
+    if (isPhone && px) document.documentElement.style.setProperty(`--safe-${edge}-preview`, `${px}px`);
+  }
+
+  const mode = window.__HOUSE_BOOT__?.mode || new URLSearchParams(location.search).get('mode') || 'panel';
+  if (mode === 'editor') {
+    document.documentElement.classList.add('mode-editor');
+    import('./editor/editor.js').then((m) => m.bootEditor(app)).catch((e) => fatal('Editor failed to start', e));
+  } else if (mode === 'scan') {
+    document.documentElement.classList.add('mode-scan');
+    import('./scan/scan.js').then((m) => m.bootScan(app)).catch((e) => fatal('Scan page failed to start', e));
+  } else {
+    boot();
+  }
 }
+
+// Standalone (index.html and the demo's app.html) starts itself. The embedded module is inlined
+// into panel-entry by the HACS build; that entry point calls start() after the card has mounted.
+if (!window.__HOUSE3D_EMBEDDED__) start();
