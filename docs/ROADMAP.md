@@ -117,7 +117,7 @@ the panel and editor.
 
 | ID | Item | Status | Notes | Effort |
 |---|---|---|---|---|
-| M5.1 | **AI/MCP**: remove `agent/console.js`, `?mode=agent`, `island/`, `widgets.js`, the never-called `planMenu()` and the eager `createAgent()` — or implement a real endpoint. As shipped, the console fabricates a `trycloudflare` address and activity log and claims "private by design". Keep `plan-edit.js`: pure, validated, and the right base for the scan proposal path. | ◻ | ~1,400 lines that cannot work in this build | 0.5 d remove / 5 d implement |
+| M5.1 | **AI/MCP**: remove `agent/console.js`, `?mode=agent`, `island/`, `widgets.js`, the never-called `planMenu()` and the eager `createAgent()` — or implement a real endpoint. As shipped, the console fabricates a `trycloudflare` address and activity log and claims "private by design". Keep `plan-edit.js`: pure, validated, and the right base for the scan proposal path. | ✅ | Deleted `agent/console.js` + `console.css`, `agent/tools.js`, `island/` and `widgets.js`; dropped `?mode=agent`/`?mode=island`, `planMenu()`/`DEMO_PLANS`, `incoming.agent`/`agentLive`, `post('openAgent')`, the dead native menu and ⌘, block, `publishWidgets`, the AI badge/toast and their CSS. `plan-edit.js` kept with a comment. `npm run build` + `build:demo` pass; headless `index.html?lang=zh` and the panel harness render (6 scenes, 30 tiles) with no fatal. | 0.5 d |
 | M5.2 | Editor correctness: an undo step boundary at save; arrow-nudge moves the room's riders and openings like dragging does; `partOf` restricted to the same floor (today a part silently adopts the main room's floor); unique scene ids | ✅ | [`editor.js`](../web/src/editor/editor.js) `snapshot()` key never expires, the nudge path skips riders; `config.js` does not `unique(scene.id)` | 1 d |
 | M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ◻ | today: rectangles and cut only | 4 d |
 | M5.4 | Polygon rooms / angled walls — deferred; changes plan model, wall generation, opening parameterisation and hit-testing | ◻ | only if real plans demand it | 5 d |
@@ -249,6 +249,14 @@ overruled with one line.
     probe: no measurement, no resize observer, no layout thrash, and a panel view is decided by the
     browser (a definite parent height makes `height:100%` win). The fallback is capped at `70vh`
     so it can never be taller than the panel area it would sit in.
+13. **`plan-edit.js` stays although nothing imports it now.** It is pure, validated and tested
+    logic, and the scan page is meant to propose plan edits through it; deleting it would throw away
+    the only safe writer for that path. It carries a one-line comment saying why it is kept; if the
+    scan proposal never lands, it is one file to delete.
+14. **The AI toast variant went with the badge.** `panel.toast(text, ai)` and its purple styling
+    were only reachable from the removed agent's `onAction`, so keeping the second parameter would
+    have left a fake "AI did this" channel with no producer. `toast(text)` is unchanged for every
+    live caller.
 
 ## Definition of done (personal product line)
 
