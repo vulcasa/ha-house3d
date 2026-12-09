@@ -68,20 +68,40 @@ export function lightReading(s) {
   return light;
 }
 
+// house3d: the plan is always °C. Home Assistant reports and expects the unit of the install
+// (a US one is °F), so every climate value crosses that boundary through these helpers.
+const asF = (u) => /(?:°)?\s*F\b|fahrenheit/i.test(String(u || ''));
+const asK = (u) => /(?:°)?\s*K\b|kelvin/i.test(String(u || ''));
+const toCelsius = (v, unit) => (asF(unit) ? (v - 32) * 5 / 9 : asK(unit) ? v - 273.15 : v);
+const fromCelsius = (v, unit) => (asF(unit) ? v * 9 / 5 + 32 : asK(unit) ? v + 273.15 : v);
+const round1 = (v) => Math.round(v * 10) / 10;
+/** The temperature unit of a climate entity: its own, else the install's, else °C. */
+export function climateUnit(entity, stateObj = null) {
+  const hass = getHass();
+  const unit = stateObj?.attributes?.temperature_unit
+    || stateObj?.attributes?.unit_of_measurement
+    || hass?.config?.unit_system?.temperature
+    || hass?.states?.[entity]?.attributes?.temperature_unit
+    || '°C';
+  return String(unit);
+}
+const climateValue = (v, unit) => (Number.isFinite(v) ? round1(toCelsius(v, unit)) : v);
+
 /** HA climate state -> { ac patch, features }. */
 export function acReading(s) {
   if (offline(s)) return null;
   const a = s.attributes || {};
+  const unit = climateUnit(s.entity_id, s);
   const modes = modeTable(a.hvac_modes);
   const ac = { on: s.state !== 'off' };
   ac.idle = s.state !== 'off' && (a.hvac_action === 'idle' || a.hvac_action === 'off');
   const mode = Object.entries(modes).find(([, n]) => n === s.state)?.[0];
   if (mode) ac.mode = mode;
-  if (Number.isFinite(a.temperature)) ac.target = a.temperature;
+  if (Number.isFinite(a.temperature)) ac.target = climateValue(a.temperature, unit);
   else if (Number.isFinite(a.target_temp_low) && Number.isFinite(a.target_temp_high)) {
-    ac.target = Math.round((a.target_temp_low + a.target_temp_high) / 2);
+    ac.target = climateValue((a.target_temp_low + a.target_temp_high) / 2, unit);
   }
-  if (Number.isFinite(a.current_temperature)) ac.roomTemp = a.current_temperature;
+  if (Number.isFinite(a.current_temperature)) ac.roomTemp = climateValue(a.current_temperature, unit);
   const fans = fanTable(a.fan_modes);
   const fan = Object.entries(fans).find(([, n]) => n === a.fan_mode)?.[0];
   if (fan) ac.fan = fan;
@@ -178,7 +198,11 @@ export function callsFor(entity, patch, current, stateObj, states = null) {
     const name = modes[mode] || Object.values(modes)[0];
     if (name) out.push(call('set_hvac_mode', { hvac_mode: name }));
   }
-  if (Number.isFinite(patch.target)) out.push(call('set_temperature', { temperature: patch.target }));
+  if (Number.isFinite(patch.target)) {
+    // The plan's °C target -> the unit Home Assistant expects for this entity.
+    const unit = climateUnit(entity, stateObj);
+    out.push(call('set_temperature', { temperature: round1(fromCelsius(patch.target, unit)) }));
+  }
   if (patch.fan && fans[patch.fan]) out.push(call('set_fan_mode', { fan_mode: fans[patch.fan] }));
   if (patch.swing) out.push(call('set_swing_mode', { swing_mode: patch.swing === 'off' ? 'off' : 'on' }));
   for (const preset of ['sleep', 'eco']) {
@@ -323,7 +347,9 @@ export function listDevices() {
     } else if (domain === 'media_player') {
       out.push({ ...d, kind: 'light', capabilities: [], detail: `media player · ${a.device_class || 'on/off'}` });
     } else if (domain === 'climate') {
-      out.push({ ...d, kind: 'ac', min: a.min_temp, max: a.max_temp, detail: `climate · ${(a.hvac_modes || []).join(', ')}` });
+      const unit = climateUnit(eid, s);
+      out.push({ ...d, kind: 'ac', min: climateValue(a.min_temp, unit), max: climateValue(a.max_temp, unit),
+        detail: `climate · ${(a.hvac_modes || []).join(', ')}` });
     } else if (domain === 'sensor' && (a.device_class === 'temperature' || ['°C', '°F'].includes(a.unit_of_measurement))) {
       out.push({ ...d, kind: 'sensor', detail: 'temperature sensor' });
     }
