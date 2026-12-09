@@ -1,4 +1,4 @@
-import { loadRawConfig, normalize, isLinked } from './config.js';
+import { loadRawConfig, normalize, isLinked, warningText } from './config.js';
 import { createStore } from './store.js';
 import { createWorld } from './three/world.js';
 import { createPanel } from './ui/panel.js';
@@ -183,6 +183,13 @@ async function boot() {
   }
 
   panel.attach(world);
+  // house3d: a plan from a newer version still opens; say what was not drawn exactly instead of
+  // leaving the user to wonder. The editor repeats it in its status line.
+  if (config.warnings?.length) {
+    const more = config.warnings.length > 1 ? ` (+${config.warnings.length - 1})` : '';
+    panel.toast(`⚠ ${warningText(config.warnings[0])}${more}`);
+    console.warn('[house3d] plan warnings', config.warnings);
+  }
   initKiosk(); // this device's full-screen choice
 
   // house3d: people seen by presence sensors

@@ -338,6 +338,11 @@ export function listDevices() {
 // an admin can change it. The previous version is kept beside it.
 const STORE = 'house3d-data';
 
+// house3d: the format of the stored plan document. It sits beside house3d_plan (never inside it),
+// so an older build that only knows house3d_plan keeps reading the plan unchanged. A newer app
+// bumps this and adds a case to config.js#migrate.
+export const PLAN_FORMAT = 1;
+
 /** Stable JSON (object keys sorted, array order kept) for comparing a plan with the stored one. */
 export function canon(value) {
   const walk = (v) => {
@@ -370,19 +375,24 @@ async function readPlanStore() {
 /** The stored plan, distinguishing "nothing saved yet" from "could not read it". */
 export async function loadPlanOutcome() {
   const hass = getHass();
-  if (!hass?.callWS) return { plan: null, error: null };
+  if (!hass?.callWS) return { plan: null, format: 0, error: null };
   let error = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const cfg = await hass.callWS({ type: 'lovelace/config', url_path: STORE });
-      return { plan: cfg?.house3d_plan || null, error: null };
+      const plan = cfg?.house3d_plan || null;
+      // Unversioned stores are the first format; the plan's own "version" is the fallback for a
+      // file saved by a build that predates house3d_format.
+      const format = Number.isFinite(cfg?.house3d_format) ? cfg.house3d_format
+        : Number.isFinite(plan?.version) ? plan.version : 0;
+      return { plan, format, error: null };
     } catch (e) {
       error = e;
-      if (e?.code === 'config_not_found') return { plan: null, error: null }; // first install
+      if (e?.code === 'config_not_found') return { plan: null, format: 0, error: null }; // first install
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 300));
     }
   }
-  return { plan: null, error };
+  return { plan: null, format: 0, error };
 }
 
 export async function loadStoredPlan() {
@@ -411,7 +421,8 @@ export async function saveStoredPlan(plan, { base = null } = {}) {
     throw new PlanConflictError('The plan changed elsewhere', current);
   }
   await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
-    views: [], house3d_plan: plan, house3d_plan_prev: current, saved: new Date().toISOString(), by: hass.user?.name || null,
+    views: [], house3d_format: PLAN_FORMAT, house3d_plan: plan, house3d_plan_prev: current,
+    saved: new Date().toISOString(), by: hass.user?.name || null,
   } });
   return { saved: new Date().toISOString(), by: hass.user?.name || null };
 }
@@ -425,7 +436,7 @@ export async function restorePreviousPlan() {
   if (!cfg?.house3d_plan_prev) throw new Error('No previous plan is stored');
   const now = new Date().toISOString();
   await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
-    views: [], house3d_plan: cfg.house3d_plan_prev, house3d_plan_prev: cfg.house3d_plan,
+    views: [], house3d_format: PLAN_FORMAT, house3d_plan: cfg.house3d_plan_prev, house3d_plan_prev: cfg.house3d_plan,
     saved: now, by: hass.user?.name || null, restored_at: now,
   } });
   return cfg.house3d_plan_prev;

@@ -443,6 +443,18 @@ const ZH = {
   "Tap to select · drag what is selected · drag its round handle to turn it · pinch to zoom": "点击选中 · 拖动已选对象 · 拖动圆形把手旋转 · 双指缩放",
   "Skip": "跳过",
   "Not now": "稍后",
+
+  // --- plan warnings (a plan from a newer version; unknown values fall back) ---
+  'Light "{name}" has an unknown type "{type}"; drawing it as a ceiling light.':
+    '灯具“{name}”的类型“{type}”未知；按吸顶灯绘制。',
+  'Air conditioner "{name}" has an unknown type "{type}"; drawing it as a wall unit.':
+    '空调“{name}”的类型“{type}”未知；按壁挂空调绘制。',
+  'Room "{name}" has an unknown floor "{floor}"; using oak.':
+    '房间“{name}”的地板“{floor}”未知；改用橡木。',
+  'Opening {n} has an unknown type "{type}"; drawing it as a door.':
+    '第 {n} 个洞口的类型“{type}”未知；按门绘制。',
+  'Air conditioner "{name}" has an unknown wall "{wall}"; putting it on the north wall.':
+    '空调“{name}”的墙面“{wall}”未知；放到北墙。',
 };
 
 const DICTS = { zh: ZH };

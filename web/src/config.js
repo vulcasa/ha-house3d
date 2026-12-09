@@ -1,4 +1,5 @@
-import { loadPlanOutcome, getHass } from './ha.js';
+import { loadPlanOutcome, getHass, PLAN_FORMAT } from './ha.js';
+import { t } from './i18n.js';
 
 // Loads and normalises a floor plan ("home.json"). Everything the 3D scene and the UI
 // know about the apartment comes from this one document, so swapping the file swaps the home.
@@ -117,6 +118,35 @@ export function levelsOf(raw) {
   return list.length ? list : [{ id: 'main', name: 'Ground floor' }];
 }
 
+// house3d: bring a stored plan from an older (or newer) format up to the shape this build reads.
+// The switch is deliberately a pass-through today: format 1 is the first versioned format, and an
+// unversioned plan already has its shape. A future format adds a case here instead of changing
+// every reader; an unknown newer format is passed through so normalize() can warn about what it
+// cannot draw instead of refusing to open the plan.
+export function migrate(plan, format) {
+  if (!plan || typeof plan !== 'object') return plan;
+  switch (Number(format) || 0) {
+    case 0: // before house3d_format existed: same shape as 1
+    case PLAN_FORMAT:
+      return plan;
+    default:
+      return plan;
+  }
+}
+
+/** The human text of one warning collected by normalize() (in the current language). */
+const WARNING_TEXT = {
+  unknownLightType: 'Light "{name}" has an unknown type "{type}"; drawing it as a ceiling light.',
+  unknownAcType: 'Air conditioner "{name}" has an unknown type "{type}"; drawing it as a wall unit.',
+  unknownFloorKind: 'Room "{name}" has an unknown floor "{floor}"; using oak.',
+  unknownOpeningType: 'Opening {n} has an unknown type "{type}"; drawing it as a door.',
+  unknownAcWall: 'Air conditioner "{name}" has an unknown wall "{wall}"; putting it on the north wall.',
+};
+export function warningText(warning) {
+  const key = WARNING_TEXT[warning?.code];
+  return key ? t(key, warning) : '';
+}
+
 // The plan exactly as written on disk (the editor works on this form).
 export async function loadRawConfig() {
   const boot = window.__HOUSE_BOOT__;
@@ -125,8 +155,8 @@ export async function loadRawConfig() {
   if (!new URLSearchParams(location.search).get('plan')) {
     // Only an empty store falls back to the demo plan. A store we could not read (HA restarting,
     // a rejected request) must not silently show a house the user does not live in.
-    const { plan: stored, error } = await loadPlanOutcome();
-    if (stored) return stored;
+    const { plan: stored, format, error } = await loadPlanOutcome();
+    if (stored) return migrate(stored, format);
     if (error && getHass()) {
       throw new ConfigError(`Could not read the plan from Home Assistant: ${error.message || error.code || error}`);
     }
@@ -135,7 +165,8 @@ export async function loadRawConfig() {
   const res = await fetch(`./plans/${plan}.json`, { cache: 'no-cache' }); // HA serves /local with a 31-day cache
   if (!res.ok) throw new ConfigError(`Plan "${plan}" not found (HTTP ${res.status})`);
   try {
-    return await res.json();
+    const raw = await res.json();
+    return migrate(raw, raw.version ?? 0);
   } catch (e) {
     throw new ConfigError(`Plan "${plan}" is not valid JSON: ${e.message}`);
   }
@@ -154,6 +185,13 @@ const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFi
 export function normalize(raw) {
   need(raw && typeof raw === 'object', 'Plan must be a JSON object');
   need(Array.isArray(raw.rooms) && raw.rooms.length > 0, 'Plan needs at least one room in "rooms"');
+
+  // house3d: a plan written by a newer version may name an enum this build does not know. That is
+  // not a reason to refuse it: fall back to the closest safe value and collect a warning, so the
+  // editor can open, show what it cannot draw exactly, and save a repair. Structural problems
+  // (a missing rect, an unknown room) still throw: those cannot be drawn at all.
+  const warnings = [];
+  const warn = (code, vars) => warnings.push({ code, ...vars });
 
   const ids = new Set();
   const unique = (id, what) => {
@@ -191,8 +229,12 @@ export function normalize(raw) {
       `Room "${r.id}" needs "rect": [x, z, width, depth]`);
     const [x, z, w, d] = r.rect;
     need(w > 0 && d > 0, `Room "${r.id}" has an empty rect`);
+    const floor = FLOOR_KINDS.includes(r.floor) ? r.floor : 'oak';
+    if (r.floor != null && !FLOOR_KINDS.includes(r.floor)) {
+      warn('unknownFloorKind', { name: r.name || r.id, floor: String(r.floor) });
+    }
     return { id: r.id, partOf: r.partOf || null, name: r.name || r.id, x, z, w, d,
-      floor: r.floor || 'oak', level: levelOf(r, `Room "${r.id}"`), hidden: r.hidden === true, active: r.active !== false,
+      floor, level: levelOf(r, `Room "${r.id}"`), hidden: r.hidden === true, active: r.active !== false,
       showHuman: r.showHuman !== false };
   });
   const mains = new Map(rawRooms.filter((r) => !r.partOf).map((r) => [r.id, r]));
@@ -221,22 +263,31 @@ export function normalize(raw) {
   const openings = (raw.openings || []).map((o, i) => {
     need(isPoint(o.from) && isPoint(o.to), `Opening #${i + 1} needs "from" and "to" points`);
     need(o.from[0] === o.to[0] || o.from[1] === o.to[1], `Opening #${i + 1} must be axis-aligned`);
-    return { type: o.type || 'door', from: o.from, to: o.to, sill: o.sill ?? 0.85, head: o.head ?? 2.1, level: levelOf(o, `Opening #${i + 1}`) };
+    const known = ['door', 'open', 'window'];
+    const type = known.includes(o.type) ? o.type : 'door';
+    if (o.type != null && !known.includes(o.type)) warn('unknownOpeningType', { n: i + 1, type: String(o.type) });
+    return { type, from: o.from, to: o.to, sill: o.sill ?? 0.85, head: o.head ?? 2.1, level: levelOf(o, `Opening #${i + 1}`) };
   });
 
   const lights = (raw.lights || []).map((l0) => {
     const l = { ...l0, room: mainOf.get(l0.room) ?? l0.room };
     unique(l.id, 'A light');
     need(roomIds.has(l.room), `Light "${l.id}" refers to unknown room "${l.room}"`);
-    need(LIGHT_TYPES.includes(l.type), `Light "${l.id}" has unknown type "${l.type}" (use ${LIGHT_TYPES.join(', ')})`);
     need(isPoint(l.pos), `Light "${l.id}" needs "pos": [x, z]`);
+    // house3d: an unknown fixture type (a plan from a newer version) is drawn as a plain ceiling
+    // light; the editor keeps the original value in the plan, so saving it does not lose the type.
+    const type = LIGHT_TYPES.includes(l.type) ? l.type : 'ceiling';
+    if (!LIGHT_TYPES.includes(l.type)) {
+      warn('unknownLightType', { name: l.name || l.id, type: l.type == null ? '—' : String(l.type) });
+    }
+    const item = { ...l, type };
     return {
-      ...l,
-      name: l.name || l.id,
-      rot: l.rot || 0,
-      capabilities: l.capabilities || [], // plain smart plugs: on/off only
-      level: roomLevel.get(l.room),
-      ...house3dKind(l),
+      ...item,
+      name: item.name || item.id,
+      rot: item.rot || 0,
+      capabilities: item.capabilities || [], // plain smart plugs: on/off only
+      level: roomLevel.get(item.room),
+      ...house3dKind(item),
     };
   });
   // Dumb devices must name a real plate or lamp as their power source.
@@ -276,8 +327,14 @@ export function normalize(raw) {
     unique(a.id, 'An AC');
     need(roomIds.has(a.room), `AC "${a.id}" refers to unknown room "${a.room}"`);
     need(isPoint(a.pos), `AC "${a.id}" needs "pos": [x, z]`);
-    need(WALLS.includes(a.wall), `AC "${a.id}" needs "wall": one of ${WALLS.join(', ')}`);
-    return { ...a, name: a.name || a.id, type: a.type === 'thermostat' ? 'thermostat' : 'ac', y: a.y ?? (a.type === 'thermostat' ? 1.5 : 2.2),
+    // house3d: unknown type / wall from a newer plan fall back instead of blocking the save.
+    const type = a.type === 'thermostat' ? 'thermostat' : 'ac';
+    if (a.type != null && !['ac', 'thermostat'].includes(a.type)) {
+      warn('unknownAcType', { name: a.name || a.id, type: String(a.type) });
+    }
+    const wall = WALLS.includes(a.wall) ? a.wall : 'north';
+    if (!WALLS.includes(a.wall)) warn('unknownAcWall', { name: a.name || a.id, wall: a.wall == null ? '—' : String(a.wall) });
+    return { ...a, name: a.name || a.id, type, wall, y: a.y ?? (type === 'thermostat' ? 1.5 : 2.2),
       min: a.min ?? 16, max: a.max ?? 30, level: roomLevel.get(a.room) };
   });
 
@@ -322,5 +379,6 @@ export function normalize(raw) {
     acs,
     scenes,
     bounds: all,
+    warnings,
   };
 }

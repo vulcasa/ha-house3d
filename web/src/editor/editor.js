@@ -3,7 +3,7 @@
 // real devices. On a phone the same pieces are laid out for a finger: the plan fills the
 // screen, the inspector is a sheet from the bottom, pinch zooms and drag pans.
 import './editor.css';
-import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState } from '../config.js';
+import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText } from '../config.js';
 import { createWorld } from '../three/world.js';
 import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
 import { h, clamp } from '../ui/dom.js';
@@ -639,13 +639,23 @@ export async function bootEditor(root, options = {}) {
     try {
       valid = normalize(structuredClone(doc));
       const linked = [...doc.lights, ...doc.acs].filter(isLinked).length;
+      const warnings = valid.warnings || [];
       status.className = 'status';
       const floors = levelList().length > 1 ? `${levelList().length} floors · ` : '';
-      status.replaceChildren(h('span.ok', '●'), ` ${floors}${doc.rooms.length} rooms · ${doc.lights.length} lights · ${doc.acs.length} ACs · `,
-        `${linked} linked to real devices`, dirty ? h('span.dirty', ' · unsaved changes') : '');
+      const line = [h('span.ok', '●'), ` ${floors}${doc.rooms.length} rooms · ${doc.lights.length} lights · ${doc.acs.length} ACs · `,
+        `${linked} linked to real devices`, dirty ? h('span.dirty', ' · unsaved changes') : ''];
+      if (warnings.length) {
+        // house3d: a plan from a newer version opens with what could not be drawn exactly spelled out
+        // here (the plan itself is still saveable; the original enum values stay in the editor's copy).
+        const more = warnings.length > 1 ? ` (+${warnings.length - 1})` : '';
+        line.push(h('span.warn', ` · ⚠ ${warningText(warnings[0])}${more}`));
+        status.title = warnings.map(warningText).join('\n');
+      } else status.title = '';
+      status.replaceChildren(...line);
     } catch (e) {
       valid = null;
       status.className = 'status bad';
+      status.title = '';
       status.textContent = `⚠ ${e.message}`;
     }
     saveBtn.disabled = !valid;
@@ -2560,8 +2570,10 @@ export async function bootEditor(root, options = {}) {
         doneBtn.disabled = dirty && !valid;
         undoBtn.disabled = !undo.length;
         redoBtn.disabled = !redo.length;
-        issue.textContent = valid ? '' : status.textContent;
-        issue.classList.toggle('show', !valid);
+        // The phone layout has no footer: validation, and a newer plan's warnings, show here.
+        const warning = valid?.warnings?.length ? `⚠ ${warningText(valid.warnings[0])}` : '';
+        issue.textContent = valid ? warning : status.textContent;
+        issue.classList.toggle('show', !valid || Boolean(warning));
       },
     };
     setSheet(sel.kind === 'connections' || sel.kind === 'service' ? 'full' : 'closed');
