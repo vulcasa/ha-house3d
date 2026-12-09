@@ -513,7 +513,7 @@ export async function bootEditor(root, options = {}) {
     let n = doc.levels.length + 1;
     while (ids.has(`floor${n}`)) n++;
     const id = `floor${n}`;
-    const name = where === 'below' ? 'Basement' : LEVEL_NAMES[doc.levels.length] || `Floor ${doc.levels.length + 1}`;
+    const name = where === 'below' ? 'Basement' : LEVEL_NAMES[doc.levels.length] || tf('Floor {n}', { n: doc.levels.length + 1 });
     doc.levels.splice(where === 'below' ? 0 : doc.levels.length, 0, { id, name });
     level = id;
     view = null;

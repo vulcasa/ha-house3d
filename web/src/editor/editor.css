@@ -3,7 +3,19 @@ html.mode-editor body { background: var(--bg); overflow: hidden; }
 html.mode-editor #app { padding: 0; display: block; place-items: normal; }
 html.mode-editor, html.mode-editor body { user-select: none; }
 
+/* house3d: the editor paints its own dark stage; never take Home Assistant's page colour (which is
+   black on a light theme, and the overlay sits on document.body). Controls inherit it, and native
+   widgets get the dark scheme so Windows Chrome does not paint white-on-white. */
+:where(.editor) :where(button, input, select, textarea) { color: inherit; }
+:where(.editor) :where(select, option, textarea, input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color'])) {
+  background-color: #141a26;
+  color: var(--text);
+  color-scheme: dark;
+}
+
 .editor {
+  color: var(--text);
+  color-scheme: dark;
   width: 100%;
   height: 100%;
   display: grid;

@@ -214,6 +214,7 @@ const ZH = {
   'Open this page from the House 3D dashboard in Home Assistant to upload.':
     '请从 Home Assistant 的 House 3D 仪表盘打开此页面上传。',
   Room: '房间',
+  room: '房间',
   'Take a photo': '拍照',
   'Add from gallery': '从相册添加',
   'How to shoot': '拍摄建议',
@@ -883,6 +884,31 @@ const ZH = {
   'Removed {n} items': '已删除 {n} 个对象',
   'Shift-click / ⌘-click': 'Shift 点击 / ⌘ 点击',
   'Add to the selection': '加入选择',
+  // --- remaining English found while walking every screen (M6.1 theme/i18n pass) ---
+  'Room "{id}"': '房间 "{id}"',
+  'Opening #{n}': '第 {n} 个洞口',
+  'Furniture #{n}': '第 {n} 件家具',
+  'Floor {n}': '第 {n} 层',
+  'Connected to {name}': '已连接到{name}',
+  'Paired with {name}': '已与{name}配对',
+  'Hue Bridge': 'Hue 桥接器',
+  'temperature sensor': '温度传感器',
+  '{room} · {moves} moves · {adds} additions': '{room} · {moves} 处移动 · {adds} 处新增',
+  '{m} m · seen in {n} photos': '{m} 米 · 在 {n} 张照片中看到',
+  'at {pos} · {n} photos': '位于 {pos} · {n} 张照片',
+  'Ticked by default: moves seen in 2+ photos. Applying only edits the plan here; check it, then “Save & apply”. Fit to the room: {walls}% of the walls matched, {cams}% of the camera spots inside.':
+    '默认勾选：在 2 张及以上照片中看到的移动。应用只修改这里的户型；请检查后点“保存并应用”。贴合房间：{walls}% 的墙匹配，{cams}% 的相机位置在房间内。',
+  'Drawn as floor of “{name}”: no wall where they touch, and its lamps count as that room’s.':
+    '作为“{name}”的地面绘制：相接处不生成墙，其灯具计入该房间。',
+  '{name} · {type}': '{name} · {type}',
+  '{on}/{total} on · hold for controls': '{on}/{total} 亮 · 长按调整',
+  'No previous plan is stored': '没有保存过上一版户型',
+  'Not available in Home Assistant': 'Home Assistant 中不可用',
+  'The plan changed elsewhere': '户型已在别处修改',
+  'Not connected to Home Assistant': '未连接 Home Assistant',
+  'Only a Home Assistant admin can change the plan': '只有 Home Assistant 管理员可以修改户型',
+  'Open this page from Home Assistant to save': '请从 Home Assistant 打开此页面以保存',
+  'Open this page from Home Assistant to restore': '请从 Home Assistant 打开此页面以恢复',
 
 };
 
