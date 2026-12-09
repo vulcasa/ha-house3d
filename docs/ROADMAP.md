@@ -22,7 +22,7 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 
 ---
 
-## M0 — Foundation (≈1 day; partly done)
+## M0 — Foundation (≈1.5 days; partly done)
 
 | ID | Item | Status | Acceptance |
 |---|---|---|---|
@@ -31,6 +31,7 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 | M0.3 | Issue/PR templates and labels: `data-loss`, `perf`, `ha-compat`, `i18n` | ◻ | Every M1/M2 item exists as an issue with evidence and acceptance |
 | M0.4 | Docs for the new embedding: [`PANEL.zh-CN.md`](PANEL.zh-CN.md), screenshots, README install section | ✅ | Reader can install the card *and* the YAML panel without reading source |
 | M0.5 | Local harness for the embedded build (a page that injects a fake `hass`, optionally delayed) kept in `web/` as a dev fixture | ◻ (an ad-hoc one validated this milestone) | Harness committed and used by the bench and language tests |
+| M0.6 | **Disposable Home Assistant sandbox**: `docker compose` on the existing Docker host (Hermes, 192.168.2.64) with a throwaway `config/` volume, the `demo:` integration plus a few template lights/switches, port 8124, and a `sandbox/reset.sh` that wipes and recreates it. Never pointed at the production plan or devices. | ◻ | `docker compose up` gives a clean HA in minutes; reset returns it to the same state; no production data in the volume |
 
 ---
 
@@ -50,7 +51,7 @@ can be lost or the UI can lie.
 | M1.7 | Device truth over plan metadata: remote readings bypass `sanitizeLight`/`clamp` (a thermostat at 32 °C must not display 30 °C forever); refresh `capabilities`/`min`/`max` from `supported_color_modes`/`min_temp` on watch | ◻ | [`store.js`](../web/src/store.js) `writeAC` clamps remote values; plan `capabilities` is frozen at link time | 0.5 d |
 | M1.8 | Offline banner: use `hass.connection` state, dim controls, resync on reconnect | ◻ | [`ha.js`](../web/src/ha.js#L11-L19) ignores socket state | 0.5 d |
 | M1.9 | Scan jobs: lease + heartbeat, reclaim stale `processing`, retry `update_job`; replace the dashboard read-modify-write race between browser and worker (per-job keys or compare-and-abort); fix the missing `apartment.json` fallback; `https` in the worker WS client | ◻ 🔀 | [`worker.py`](../tools/pipeline/worker.py#L104-L137) never reclaims; fallback file does not exist | 1 d |
-| M1.10 | `setup_dashboard.py`: keep other views ✅, exit non-zero on failure ✅; derive `?v=` from the *installed* build (a machine without `web/dist` silently uses `?v=1`) | ✅ partial | [`setup_dashboard.py`](../tools/setup_dashboard.py) | 2 h left |
+| M1.10 | `setup_dashboard.py`: keep other views ✅, exit non-zero on failure ✅; `--dry-run` that prints the resource URL and view diff; derive `?v=` from the *installed* build (a machine without `web/dist` silently uses `?v=1`) | ✅ partial | [`setup_dashboard.py`](../tools/setup_dashboard.py) | 3 h left |
 | M1.11 | Scenes and "all on/off" batch: one `light.turn_off` with an entity list instead of N calls | ◻ | [`store.js`](../web/src/store.js) `applyScene`/`setAllLights` loop per device | 0.5 d |
 
 Exit: kill HA → banner and recovery; two tabs saving → second refused with a path back; wrong install
@@ -125,16 +126,17 @@ the panel and editor.
 
 ---
 
-## M6 — Real-HA acceptance (last)
+## M6 — Staging acceptance and production rollout (last)
 
-Deliberately last: everything above is built, reviewed and exercised against the demo/harness first,
-then the whole product is accepted on a real Home Assistant. This is a release gate, not an early
-check — if it finds design work, that work goes back into M1/M2 as a priority fix and the checklist
-runs again.
+Deliberately last, and **the production instance is never the test bed**. Everything is accepted on
+the disposable sandbox (M0.6) — no real plan, no real devices, safe to break and reset — and only a
+build that already passed goes to production. This is a release gate: if it finds design work, that
+work goes back into M1/M2 as a priority fix and the checklist runs again.
 
 | ID | Item | Status | Acceptance |
 |---|---|---|---|
-| M6.1 | **Real-HA smoke checklist**: the module resource appears under Settings → Dashboards → Resources; the card fills the panel view; the editor and scan overlays cover the page and close cleanly; kiosk hides the sidebar/header on the supported HA release; a non-admin user sees the real plan (not the demo); the UI follows the user's language; `panel_custom` YAML path works; an install → upgrade → reload cycle picks up the new build | ◻ | Run on a real HA instance for every release; results recorded in the release notes; failures block the release |
+| M6.1 | **Smoke checklist, on the sandbox**: the module resource appears under Settings → Dashboards → Resources; the card fills the panel view; the editor and scan overlays cover the page and close cleanly; kiosk hides the sidebar/header on the supported HA release; a non-admin user sees the real plan (not the demo); the UI follows the user's language; `panel_custom` YAML path works; an install → upgrade → reload cycle picks up the new build; a corrupt plan recovers from `house3d_plan_prev` | ◻ | Checklist passes on the M0.6 sandbox for every release; results recorded in the release notes; failures block the release |
+| M6.2 | **Production rollout, read-only checks only**: `setup_dashboard.py --dry-run` first (resource URL + view diff); back up the current `/config/www/house3d` directory and the `house-3d` dashboard config; deploy; then open the dashboard, confirm the resource URL, language, no console errors and one real switch; documented one-command rollback (restore the directory + dashboard config). No destructive tests, no plan edits, no non-admin experiments on production. | ◻ | Deploy and rollback both rehearsed on the sandbox first; production verification touches nothing but reads |
 
 ---
 
@@ -145,9 +147,10 @@ runs again.
 | The plan lives in an undocumented Lovelace config blob; a future HA may validate or strip unknown keys | keep `house3d_plan_prev`, add JSON export/import, document the path (HA backups include `.storage`); long term a tiny integration with `Store` | ◻ |
 | Fork diverges on panel entry / i18n and can no longer merge upstream | land the 🔀 items first, keep big work on `local/*` branches, rebase monthly, keep `main` = upstream | ✅ branch `feat/panel-zh` |
 | `three` shader patches (the 42→58 fps win) break on upgrade; currently caret range | exact pin + headless shader-compile smoke asserting `fastShaderState` | ◻ 🔀 |
-| Panel CSS or `html` classes leak into Home Assistant | scoped CSS; `html`/`body` rules only on the standalone page; verified on a real HA in M6.1 | ✅ (check in M6.1) |
+| Panel CSS or `html` classes leak into Home Assistant | scoped CSS; `html`/`body` rules only on the standalone page; verified in the HA sandbox in M6.1 | ✅ (check in M6.1) |
 | Translation shows English mid-sentence | `t()` templates for dynamic text; missing-key report; zh screenshots in docs | ✅ partial |
 | Photo pipeline needs an NVIDIA GPU most HA boxes lack | remote-worker mode as the default; add-on only for GPU hosts | ◻ |
+| Testing against the production HA could damage the real plan or dashboards | all smoke tests run on the M0.6 sandbox; production only gets a rehearsed deploy + read-only checks and a documented rollback (M6.2) | ✅ decided |
 
 ---
 
@@ -167,8 +170,9 @@ fps claims are reproducible in CI; the plan format can evolve; no dead "AI" surf
 
 Then: M3.6–M3.8 (units/a11y/theme), M4.4 photo add-on, M5.2–M5.3 editor work.
 
-**Release gate — M6.** Only after Sprints 1–3: run the real-HA checklist end to end, record
-results per release, and fix anything it surfaces before tagging.
+**Release gate — M6.** Only after Sprints 1–3: run the checklist on the sandbox, rehearse deploy and
+rollback there, then roll out to production with `--dry-run`, a backup and read-only checks. Results
+are recorded per release; anything found goes back to M1/M2 before tagging.
 
 ---
 
@@ -199,4 +203,5 @@ Fork-only until mature: panel entry, i18n, plan format v2, editor underlay.
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;
 the wall tablet reaches idle with an AC running; two editors cannot silently overwrite each other; a
 corrupt plan is one click from recovery; CI runs build + plan check + a bench guard on every PR; there
-is no feature in the UI that cannot work; and M6 passes on a real Home Assistant for the release.
+is no feature in the UI that cannot work; M6 passes on the sandbox; and a production rollout has a
+rehearsed, one-command rollback.
