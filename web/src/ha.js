@@ -348,7 +348,7 @@ export function listDevices() {
       out.push({ ...d, kind: 'light', capabilities: [], detail: `media player · ${a.device_class || 'on/off'}` });
     } else if (domain === 'climate') {
       const unit = climateUnit(eid, s);
-      out.push({ ...d, kind: 'ac', min: climateValue(a.min_temp, unit), max: climateValue(a.max_temp, unit),
+      out.push({ ...d, kind: 'ac', min: Math.round(climateValue(a.min_temp, unit)), max: Math.round(climateValue(a.max_temp, unit)),
         detail: `climate · ${(a.hvac_modes || []).join(', ')}` });
     } else if (domain === 'sensor' && (a.device_class === 'temperature' || ['°C', '°F'].includes(a.unit_of_measurement))) {
       out.push({ ...d, kind: 'sensor', detail: 'temperature sensor' });
