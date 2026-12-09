@@ -867,6 +867,10 @@ const ZH = {
   '{w} × {h} m': '{w} × {h} 米',
   '{size} stored in the plan': '保存于户型中：{size}',
   'The floor-plan image could not be used (not an image data URL, over 1.5 MB, or missing its size), so it is left out.': '楼层平面图无法使用（不是图片 data URL、超过 1.5 MB，或缺少尺寸），已忽略。',
+  '{area} m²': '{area} m²',
+  '{area} m² · {w} × {d} m': '{area} m² · {w} × {d} 米',
+  '{area} m² in “{name}”': '{area} m²（属于“{name}”）',
+  ' · {floorArea} m² on this floor · {homeArea} m² in the whole home': ' · 本层 {floorArea} m² · 全屋 {homeArea} m²',
 
 };
 

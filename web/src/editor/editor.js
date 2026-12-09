@@ -909,9 +909,11 @@ export async function bootEditor(root, options = {}) {
       const warnings = valid.warnings || [];
       status.className = 'status';
       const floors = levelList().length > 1 ? tf('{n} floors · ', { n: levelList().length }) : '';
+      const home = homeArea();
       const line = [h('span.ok', '●'), ' ', tf('{floors}{rooms} rooms · {lights} lights · {acs} ACs · {linked} linked to real devices', {
         floors, rooms: doc.rooms.length, lights: doc.lights.length, acs: doc.acs.length, linked,
-      }), dirty ? h('span.dirty', ' · unsaved changes') : ''];
+      }), home > 0 ? tf(' · {floorArea} m² on this floor · {homeArea} m² in the whole home', { floorArea: m2(floorArea()), homeArea: m2(home) }) : '',
+      dirty ? h('span.dirty', ' · unsaved changes') : ''];
       if (warnings.length) {
         // house3d: a plan from a newer version opens with what could not be drawn exactly spelled out
         // here (the plan itself is still saveable; the original enum values stay in the editor's copy).
@@ -1038,6 +1040,19 @@ export async function bootEditor(root, options = {}) {
 
   const roomName = (id) => doc.rooms.find((r) => r.id === id)?.name || id || '';
   const roomAt = ([x, z]) => levelRooms().find((r) => x >= r.rect[0] && x <= r.rect[0] + r.rect[2] && z >= r.rect[1] && z <= r.rect[1] + r.rect[3]);
+
+  // house3d: floor area. A room made of parts is counted once, over the whole group; the same
+  // rectangles give the floor's and the home's totals.
+  const rectArea = (r) => Math.max(0, r.rect[2]) * Math.max(0, r.rect[3]);
+  const groupRects = (room) => {
+    const main = room.partOf ? doc.rooms.find((r) => r.id === room.partOf) : room;
+    if (!main) return [room];
+    return doc.rooms.filter((r) => r.id === main.id || r.partOf === main.id);
+  };
+  const roomArea = (room) => groupRects(room).reduce((sum, r) => sum + rectArea(r), 0);
+  const floorArea = (id = level) => doc.rooms.filter((r) => (r.level ?? firstLevel()) === id).reduce((sum, r) => sum + rectArea(r), 0);
+  const homeArea = () => doc.rooms.reduce((sum, r) => sum + rectArea(r), 0);
+  const m2 = (v) => (Math.round(v * 10) / 10).toFixed(1);
 
   // Keyboard: a div[role=button] row must answer Enter and Space like a button.
   const onActivate = (run) => (ev) => {
@@ -1338,7 +1353,8 @@ export async function bootEditor(root, options = {}) {
       kids.push(sv('g', { class: `p-room${united ? ' united' : ''}${main.active === false ? ' inactive' : ''}${isSel('room', i) ? ' sel' : ''}`, 'data-kind': 'room', 'data-index': i },
         sv('rect', { x, y: z, width: w, height: d, fill: FLOOR_FILL[main.floor] || FLOOR_FILL.oak }),
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 - 0.02, class: 'p-label' }, r.name || r.id),
-        r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 + 0.3, class: 'p-dim' }, `${fix(w)} × ${fix(d)}`)));
+        r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 + 0.3, class: 'p-dim' }, `${fix(w)} × ${fix(d)}`),
+        isSel('room', i) ? svText({ x: x + w / 2, y: z + d / 2 + 0.66, class: 'p-area' }, tf('{area} m²', { area: m2(roomArea(r)) })) : null));
     });
     for (const id of grouped) {
       if (!doc.rooms.some((r) => r.id === id && !r.partOf)) continue;
@@ -2074,6 +2090,9 @@ export async function bootEditor(root, options = {}) {
       head(item.name || item.id, `id: ${item.id}`, true);
       const list = levelList();
       nodes.push(section('Room',
+        h('p.area-line', item.partOf
+          ? tf('{area} m² in “{name}”', { area: m2(roomArea(item)), name: roomName(item.partOf) })
+          : tf('{area} m² · {w} × {d} m', { area: m2(roomArea(item)), w: fix(item.rect[2]), d: fix(item.rect[3]) })),
         bind('Name', text(), prop(item, 'name', '')),
         // house3d: a rectangle can be part of another room (an L-shaped room): no wall between them
         bind('Part of room', choice([['', '— its own room —'],

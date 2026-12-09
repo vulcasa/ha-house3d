@@ -630,3 +630,8 @@ html.ios.mode-editor body { background: var(--bg); }
 .underlay-head span { display: block; margin-top: 2px; font-size: 11px; color: var(--faint); }
 .dist-input { width: 88px; height: 32px; padding: 0 8px; border-radius: 9px; font: inherit; font-size: 13px; color: var(--text); background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); }
 .editor.phone .dist-input { height: 44px; font-size: 16px; }
+
+/* house3d: the area of the selected room, on the plan and in the inspector */
+.p-area { text-anchor: middle; font-size: 0.24px; font-weight: 650; fill: #8fbaff; pointer-events: none; font-family: -apple-system, system-ui, sans-serif; }
+.area-line { margin: 0 2px 10px; font-size: 13px; font-weight: 650; color: #8fbaff; font-variant-numeric: tabular-nums; }
+.editor.phone .area-line { font-size: 15px; margin-bottom: 14px; }
