@@ -165,6 +165,8 @@ export async function bootEditor(root, options = {}) {
     : at.startsWith('service:') ? { kind: 'service', service: at.slice(8) }
       : at === 'tuya' ? { kind: 'service', service: 'smartlife' } : { kind: 'home' });
   let sel = sectionSel(options.section || window.__HOUSE_BOOT__?.section || new URLSearchParams(location.search).get('section') || '');
+  // house3d: the secondary selection ({kind, index} entries) beside the primary `sel`.
+  let multi = [];
   let dirty = false;
   // Compare-and-swap base: the plan as this editor loaded it. A save that finds a different plan
   // stored refuses instead of overwriting someone else's work.
@@ -189,6 +191,7 @@ export async function bootEditor(root, options = {}) {
   }
 
   function applyDraft(draft, bar) {
+    multi = [];
     doc = draft.doc;
     for (const key of Object.values(KEYS)) doc[key] ||= [];
     checkLevel();
@@ -340,6 +343,7 @@ export async function bootEditor(root, options = {}) {
     to.push(JSON.stringify(doc));
     doc = JSON.parse(from.pop());
     lastSnapshotKey = null;
+    multi = [];
     checkLevel();
     if (sel.index != null && !doc[KEYS[sel.kind]]?.[sel.index]) sel = { kind: 'home' };
     if (sel.kind === 'level' && !levelList().some((l) => l.id === sel.id)) sel = { kind: 'home' };
@@ -365,6 +369,7 @@ export async function bootEditor(root, options = {}) {
     schedulePreview();
   }
   function touch({ inspector: redrawInspector = true } = {}) {
+    pruneMulti();
     dirty = true;
     clearTimeout(draftTimer);
     draftTimer = setTimeout(writeDraft, 500);
@@ -386,6 +391,8 @@ export async function bootEditor(root, options = {}) {
   }
 
   function select(next) {
+    // Picking anything plainly starts over: a secondary selection only lives beside one primary.
+    multi = [];
     // Something on another floor (picked in the list or a scene's rules): that floor comes up.
     const item = next.index != null ? doc[KEYS[next.kind]]?.[next.index] : null;
     const on = item && levelOf(next.kind, item);
@@ -396,6 +403,32 @@ export async function bootEditor(root, options = {}) {
     renderPlan();
     renderInspector();
     if (isPhone) phone.selected(next);
+  }
+
+  // house3d: a secondary selection beside `sel`. Shift / ⌘-click adds or removes an item, dragging
+  // any selected item moves them all, Delete removes them all in one step, and the inspector lists
+  // them. `sel` stays the primary item, so the inspector and every shortcut keep working as before.
+  const multiAt = (kind, index) => multi.findIndex((m) => m.kind === kind && m.index === index);
+  const isMulti = (kind, index) => multiAt(kind, index) >= 0;
+  const pickedCount = () => multi.length + (sel.index != null ? 1 : 0);
+  const pickedList = () => {
+    const out = sel.index != null ? [{ kind: sel.kind, index: sel.index }] : [];
+    for (const m of multi) if (!out.some((x) => x.kind === m.kind && x.index === m.index)) out.push(m);
+    return out;
+  };
+  // Items are addressed by array index, so a list that was rebuilt can leave them stale.
+  function pruneMulti() { multi = multi.filter((m) => doc[KEYS[m.kind]]?.[m.index]); }
+  function toggleMulti(kind, index) {
+    const item = doc[KEYS[kind]]?.[index];
+    if (!item || kind === 'scene') return;
+    if (!here(kind, item)) { toast('That is on another floor', true); return; }
+    const i = multiAt(kind, index);
+    if (i >= 0) multi.splice(i, 1);
+    else if (!(sel.kind === kind && sel.index === index)) multi.push({ kind, index });
+    lastSnapshotKey = null;
+    renderSidebar();
+    renderPlan();
+    renderInspector();
   }
 
   function toast(text, bad = false) {
@@ -442,6 +475,7 @@ export async function bootEditor(root, options = {}) {
     if (id === level || !levelList().some((l) => l.id === id)) return;
     level = id;
     view = null;
+    multi = [];
     const item = sel.index != null ? doc[KEYS[sel.kind]]?.[sel.index] : null;
     if (item && !here(sel.kind, item)) sel = { kind: 'home' };
     if (sel.kind === 'level') sel = { kind: 'level', id };
@@ -492,6 +526,7 @@ export async function bootEditor(root, options = {}) {
 
   function removeLevel(id) {
     if (levelList().length < 2) return;
+    multi = [];
     snapshot();
     pinLevels();
     const gone = new Set(levelRooms(id).map((r) => r.id));
@@ -683,6 +718,7 @@ export async function bootEditor(root, options = {}) {
     const u = planUnderlay();
     if (!u) return;
     if (u.locked) { toast('Unlock the image first', true); return; }
+    if (u.hidden) { toast('Show the image first', true); return; }
     calibrating = { points: [] };
     if (!calBar) {
       calBar = h('div.draft-bar.underlay-bar');
@@ -1088,8 +1124,11 @@ export async function bootEditor(root, options = {}) {
         if (!here(kind, item)) return;
         const [name, sub] = rowLabel(kind, item);
         const active = sel.kind === kind && sel.index === index;
-        nodes.push(h(`div.row${active ? '.active' : ''}`, { role: 'button', tabindex: 0, onclick: () => select({ kind, index }),
-          onkeydown: onActivate(() => select({ kind, index })) },
+        nodes.push(h(`div.row${active ? '.active' : ''}${isMulti(kind, index) ? '.multi' : ''}`, {
+          role: 'button', tabindex: 0,
+          onclick: (ev) => { if (ev.shiftKey || ev.metaKey) toggleMulti(kind, index); else select({ kind, index }); },
+          onkeydown: onActivate(() => select({ kind, index })),
+        },
           h('span.row-name', { 'i18n': false }, name),
           isLinked(item) ? h('span.linked', { title: 'Linked to a real device' }, icon('link', 12, 2.2)) : null,
           h('span.row-sub', { 'i18n': false }, sub),
@@ -1111,6 +1150,7 @@ export async function bootEditor(root, options = {}) {
   function add(kind, { type } = {}) {
     // On an empty floor the first room is as big as the floor below, ready to be divided.
     if (kind === 'room' && !levelRooms().length && below()) { fillLevel(); return; }
+    multi = [];
     snapshot();
     const rooms = levelRooms();
     const picked = sel.index != null ? doc[KEYS[sel.kind]]?.[sel.index] : null;
@@ -1161,6 +1201,7 @@ export async function bootEditor(root, options = {}) {
     const kind = sel.kind;
     const item = sel.index != null ? doc[KEYS[kind]]?.[sel.index] : null;
     if (!item) return;
+    multi = [];
     snapshot();
     const copy = structuredClone(item);
     if (kind === 'room') {
@@ -1207,6 +1248,7 @@ export async function bootEditor(root, options = {}) {
     if (!room) return;
     const [x, z, w, d] = room.rect;
     if (Math.max(w, d) < MIN_ROOM * 2) { toast('Too small to split', true); return; }
+    multi = [];
     snapshot();
     const across = w >= d;
     const cut = round((across ? w : d) / 2, 0.05);
@@ -1375,12 +1417,50 @@ export async function bootEditor(root, options = {}) {
   }
 
   function remove(kind, index) {
+    multi = [];
     snapshot();
     const [gone] = doc[KEYS[kind]].splice(index, 1);
     if (kind === 'room') dropRooms(new Set([gone.id]));
     else if (kind === 'light' || kind === 'ac') forgetDevices();
     sel = { kind: 'home' };
     touch();
+  }
+
+  // Delete with a secondary selection: everything picked goes in one undo step. A room takes its
+  // devices with it, exactly as removing it on its own does.
+  function removePicked() {
+    if (!multi.length) return false;
+    const rooms = new Set();
+    const lights = new Set();
+    const acs = new Set();
+    const furniture = new Set();
+    const openings = new Set();
+    const scenes = new Set();
+    for (const { kind, index } of pickedList()) {
+      const o = doc[KEYS[kind]]?.[index];
+      if (!o) continue;
+      if (kind === 'room') rooms.add(o.id);
+      else if (kind === 'light') lights.add(o);
+      else if (kind === 'ac') acs.add(o);
+      else if (kind === 'furniture') furniture.add(o);
+      else if (kind === 'opening') openings.add(o);
+      else if (kind === 'scene') scenes.add(o);
+    }
+    const n = rooms.size + lights.size + acs.size + furniture.size + openings.size + scenes.size;
+    if (!n) { multi = []; return false; }
+    snapshot();
+    if (rooms.size) dropRooms(rooms);
+    doc.lights = doc.lights.filter((l) => !lights.has(l) && !rooms.has(l.room));
+    doc.acs = doc.acs.filter((a) => !acs.has(a) && !rooms.has(a.room));
+    doc.furniture = doc.furniture.filter((f) => !furniture.has(f));
+    doc.openings = doc.openings.filter((o) => !openings.has(o));
+    doc.scenes = doc.scenes.filter((s) => !scenes.has(s));
+    forgetDevices();
+    multi = [];
+    sel = { kind: 'home' };
+    touch();
+    toast(tf('Removed {n} items', { n }));
+    return true;
   }
 
   // Devices cannot outlive their room.
@@ -1464,7 +1544,7 @@ export async function bootEditor(root, options = {}) {
       const [x, z, w, d] = r.rect;
       const main = doc.rooms.find((m) => m.id === groupOf(r)) || r;
       const united = grouped.has(r.id);
-      kids.push(sv('g', { class: `p-room${united ? ' united' : ''}${main.active === false ? ' inactive' : ''}${isSel('room', i) ? ' sel' : ''}`, 'data-kind': 'room', 'data-index': i },
+      kids.push(sv('g', { class: `p-room${united ? ' united' : ''}${main.active === false ? ' inactive' : ''}${isSel('room', i) ? ' sel' : ''}${isMulti('room', i) ? ' multi' : ''}`, 'data-kind': 'room', 'data-index': i },
         sv('rect', { x, y: z, width: w, height: d, fill: FLOOR_FILL[main.floor] || FLOOR_FILL.oak }),
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 - 0.02, class: 'p-label' }, r.name || r.id),
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 + 0.3, class: 'p-dim' }, `${fix(w)} × ${fix(d)}`),
@@ -1496,7 +1576,7 @@ export async function bootEditor(root, options = {}) {
       const [w, d] = footprint(f);
       const stairs = f.type === 'stairs';
       kids.push(sv('g', {
-        class: `p-furn${stairs ? ' stairs' : ''}${isSel('furniture', i) ? ' sel' : ''}`, 'data-kind': 'furniture', 'data-index': i,
+        class: `p-furn${stairs ? ' stairs' : ''}${isSel('furniture', i) ? ' sel' : ''}${isMulti('furniture', i) ? ' multi' : ''}`, 'data-kind': 'furniture', 'data-index': i,
         transform: `translate(${f.pos[0]} ${f.pos[1]}) rotate(${-(f.rot || 0)})`,
       },
         sv('rect', { x: -w / 2, y: -d / 2, width: w, height: d, rx: stairs ? 0.02 : 0.06 }),
@@ -1509,7 +1589,7 @@ export async function bootEditor(root, options = {}) {
       if (!here('opening', o)) return;
       if (big) kids.push(sv('line', { class: 'p-hit', 'data-kind': 'opening', 'data-index': i, x1: o.from[0], y1: o.from[1], x2: o.to[0], y2: o.to[1] }));
       kids.push(sv('line', {
-        class: `p-open ${o.type || 'door'}${isSel('opening', i) ? ' sel' : ''}`, 'data-kind': 'opening', 'data-index': i,
+        class: `p-open ${o.type || 'door'}${isSel('opening', i) ? ' sel' : ''}${isMulti('opening', i) ? ' multi' : ''}`, 'data-kind': 'opening', 'data-index': i,
         x1: o.from[0], y1: o.from[1], x2: o.to[0], y2: o.to[1],
       }));
     });
@@ -1518,7 +1598,7 @@ export async function bootEditor(root, options = {}) {
       if (!here('ac', a)) return;
       const rot = { north: 0, east: 90, south: 180, west: 270 }[a.wall] || 0;
       kids.push(sv('g', {
-        class: `p-ac${isSel('ac', i) ? ' sel' : ''}`, 'data-kind': 'ac', 'data-index': i,
+        class: `p-ac${isSel('ac', i) ? ' sel' : ''}${isMulti('ac', i) ? ' multi' : ''}`, 'data-kind': 'ac', 'data-index': i,
         transform: `translate(${a.pos[0]} ${a.pos[1]}) rotate(${rot})`,
       }, big ? sv('rect', { x: -0.62, y: -0.12, width: 1.24, height: 0.74, class: 'hit' }) : null,
         ...(a.type === 'thermostat'
@@ -1531,7 +1611,7 @@ export async function bootEditor(root, options = {}) {
     doc.lights.forEach((l, i) => {
       if (!here('light', l)) return;
       const g = sv('g', {
-        class: `p-light ${l.type}${isSel('light', i) ? ' sel' : ''}${isLinked(l) ? ' linked' : ''}`, 'data-kind': 'light', 'data-index': i,
+        class: `p-light ${l.type}${isSel('light', i) ? ' sel' : ''}${isMulti('light', i) ? ' multi' : ''}${isLinked(l) ? ' linked' : ''}`, 'data-kind': 'light', 'data-index': i,
         transform: `translate(${l.pos[0]} ${l.pos[1]}) rotate(${-(l.rot || 0)})`,
       });
       if (big) g.append(sv('circle', { r: 0.58, class: 'hit' }));
@@ -1721,7 +1801,12 @@ export async function bootEditor(root, options = {}) {
     plan.focus({ preventScroll: true });
     const el = ev.target.closest('[data-kind]');
     const kind = el?.dataset.kind;
-    plan.setPointerCapture(ev.pointerId);
+    try { plan.setPointerCapture(ev.pointerId); } catch { /* a synthetic or already-lifted pointer */ }
+    // house3d: Shift / ⌘-click adds or removes one item from the secondary selection.
+    if ((ev.shiftKey || ev.metaKey) && kind && !['none', 'resize', 'oend', 'rothandle'].includes(kind)) {
+      toggleMulti(kind, Number(el.dataset.index));
+      return;
+    }
       // house3d: the rotate handle (one finger or the mouse): turns the item around its centre
       if (kind === 'rothandle') {
         const target = el.dataset.target;
@@ -1762,6 +1847,11 @@ export async function bootEditor(root, options = {}) {
     if (kind === 'oend') {
       const o = doc.openings[index];
       drag = { kind, index, start, handle, from: [...o.from], to: [...o.to] };
+      return;
+    }
+    // Something in the selection is dragged: everything selected moves together.
+    if (multi.length && (isMulti(kind, index) || (sel.kind === kind && sel.index === index))) {
+      startMultiDrag(ev);
       return;
     }
     if (!isSel(kind, index)) select({ kind, index });
@@ -1832,6 +1922,35 @@ export async function bootEditor(root, options = {}) {
     touch();
   }
 
+  // Everything that moves with one drag: the picked items, plus a picked room's riders. An item
+  // picked on its own is moved once, even if it also rides with a picked room.
+  function startMultiDrag(ev) {
+    const start = planPoint(ev);
+    const parts = [];
+    const seen = new Set();
+    const add = (kind, o, rider = false) => {
+      if (!o || seen.has(o)) return;
+      seen.add(o);
+      if (kind === 'room') parts.push({ kind, o, rect: [...o.rect] });
+      else if (kind === 'opening') parts.push({ kind, o, from: [...o.from], to: [...o.to] });
+      else if (Array.isArray(o.pos)) parts.push({ kind, o, pos: [...o.pos], rider });
+    };
+    for (const m of pickedList()) {
+      const o = doc[KEYS[m.kind]]?.[m.index];
+      if (!o) continue;
+      add(m.kind, o);
+      if (m.kind !== 'room') continue;
+      const rids = new Set([o.id, ...doc.rooms.filter((r) => r.partOf === o.id).map((r) => r.id)]);
+      const rects = doc.rooms.filter((r) => rids.has(r.id)).map((r) => r.rect);
+      const inside = (p) => rects.some((rect) => insideRect(p, rect));
+      for (const l of doc.lights) if (rids.has(l.room)) add('light', l, true);
+      for (const a of doc.acs) if (rids.has(a.room)) add('ac', a, true);
+      for (const f of doc.furniture) if (here('furniture', f) && Array.isArray(f.pos) && inside(f.pos)) add('furniture', f, true);
+      for (const op of doc.openings) if (here('opening', op) && Array.isArray(op.to) && inside(op.from) && inside(op.to)) add('opening', op, true);
+    }
+    drag = { kind: 'multi', start, moved: false, parts };
+  }
+
   function moveDrag(ev) {
     if (!drag || drag.kind === 'twist') return;
     const [px, pz] = planPoint(ev);
@@ -1859,6 +1978,24 @@ export async function bootEditor(root, options = {}) {
     if (!drag.moved) { drag.moved = true; snapshot(); haptic('tick'); }
     const free = ev.altKey; // ⌥ held: no snapping to other rooms
     drag.guides = [];
+    if (drag.kind === 'multi') {
+      for (const p of drag.parts) {
+        if (p.kind === 'room') p.o.rect = [fix(p.rect[0] + dx), fix(p.rect[1] + dz), p.rect[2], p.rect[3]];
+        else if (p.kind === 'opening') {
+          p.o.from = [fix(p.from[0] + dx), fix(p.from[1] + dz)];
+          p.o.to = [fix(p.to[0] + dx), fix(p.to[1] + dz)];
+        } else {
+          p.o.pos = [fix(p.pos[0] + dx), fix(p.pos[1] + dz)];
+          // a lamp moved on its own follows the room under it, like a single drag
+          if (p.kind === 'light' && !p.rider) {
+            const room = roomAt(p.o.pos);
+            if (room) p.o.room = room.id;
+          }
+        }
+      }
+      touch();
+      return;
+    }
 
     if (drag.kind === 'resize') {
       const item = doc.rooms[drag.index];
@@ -2120,6 +2257,7 @@ export async function bootEditor(root, options = {}) {
           h('dt', 'Drag the empty plan · middle-drag · Space+drag'), h('dd', 'Move around'),
           h('dt', `${K.cmd}Z · ${K.redo}`), h('dd', 'Undo · redo'),
           h('dt', `${K.cmd}D · R · ${K.shift}R`), h('dd', 'Duplicate · turn 90° · turn 15°'),
+          h('dt', 'Shift-click / ⌘-click'), h('dd', 'Add to the selection'),
           h('dt', 'Right-drag'), h('dd', tf('Turn it (15° steps; hold {key}: free)', { key: K.alt })),
           h('dt', 'Touch: hold it + twist a second finger'), h('dd', 'Turn it (sticks at 15° steps)'),
           h('dt', tf('Arrows · {key}arrows', { key: K.shift })), h('dd', 'Nudge 5 cm · 50 cm'),
@@ -2406,7 +2544,21 @@ export async function bootEditor(root, options = {}) {
           event: 'change',
         })));
     }
-    const key = `${sel.kind}:${sel.index ?? sel.service ?? sel.id ?? ''}`;
+    // The secondary selection, listed above whatever the primary item's own screen shows.
+    if (multi.length) {
+      const rows = pickedList().map(({ kind, index }) => {
+        const item = doc[KEYS[kind]]?.[index];
+        if (!item) return null;
+        const [name] = rowLabel(kind, item);
+        return h('div.multi-row',
+          h('span.multi-kind', { 'i18n': false }, tr(KIND_LABEL[kind])),
+          h('span.multi-name', { 'i18n': false }, name));
+      }).filter(Boolean);
+      nodes.unshift(section(tf('{n} selected', { n: pickedCount() }), ...rows,
+        h('p.note', 'Shift- or ⌘-click adds and removes items. Drag any selected item to move them all; Delete removes them all in one step.')));
+    }
+
+    const key = `${sel.kind}:${sel.index ?? sel.service ?? sel.id ?? ''}:${multi.map((m) => `${m.kind}${m.index}`).join(',')}`;
     const same = key === inspector.dataset.key;
     const top = same ? inspector.scrollTop : 0;
     // A refresh of the same screen (devices arriving) keeps the field being typed in.
@@ -2550,6 +2702,7 @@ export async function bootEditor(root, options = {}) {
   // house3d: turns the ticked parts of a scan proposal into plan edits.
   function applyProposal() {
     if (!proposal) return;
+    multi = [];
     snapshot();
     let n = 0;
     const r2 = (p) => p.map((v) => fix(round(v, 0.05)));
@@ -2655,6 +2808,7 @@ export async function bootEditor(root, options = {}) {
         return;
       }
       snapshot();
+      multi = [];
       doc = json;
       for (const key of Object.values(KEYS)) doc[key] ||= [];
       nameInput.value = doc.name || 'Home';
@@ -2714,6 +2868,7 @@ export async function bootEditor(root, options = {}) {
       plan.classList.add('can-pan');
     } else if (ev.key === 'Escape') {
       if (isPhone && phone?.escape?.()) return;
+      if (multi.length) { multi = []; renderSidebar(); renderPlan(); renderInspector(); return; }
       if (sel.kind !== 'home') select({ kind: 'home' });
     } else if (key === 'r' && !cmd) {
       rotate(ev.shiftKey ? 15 : 90);
@@ -2722,9 +2877,9 @@ export async function bootEditor(root, options = {}) {
       const list = levelList();
       const next = list[list.findIndex((l) => l.id === level) + (ev.key === 'PageUp' ? 1 : -1)];
       if (next) setLevel(next.id);
-    } else if ((ev.key === 'Backspace' || ev.key === 'Delete') && sel.index != null) {
+    } else if ((ev.key === 'Backspace' || ev.key === 'Delete') && (sel.index != null || multi.length)) {
       ev.preventDefault();
-      remove(sel.kind, sel.index);
+      if (!removePicked()) remove(sel.kind, sel.index);
     } else if (ev.key.startsWith('Arrow') && sel.index != null) {
       const item = doc[KEYS[sel.kind]][sel.index];
       const targets = item.from ? [item.from, item.to] : [item.pos || item.rect].filter(Boolean);
@@ -2904,7 +3059,7 @@ export async function bootEditor(root, options = {}) {
         gesture = null;
         if (drag) endDrag();
       }
-      plan.setPointerCapture(ev.pointerId);
+      try { plan.setPointerCapture(ev.pointerId); } catch { /* a synthetic or already-lifted pointer */ }
       fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (fingers.size === 2) {
         // house3d: the first finger holds the selected lamp / piece of furniture: the second twists it
@@ -3072,6 +3227,7 @@ export async function bootEditor(root, options = {}) {
       toast(tf('{from} saved a newer plan. Saving here replaces it.', { from: from || tr('Your other device') }), true);
       return;
     }
+    multi = [];
     doc = structuredClone(config);
     for (const key of Object.values(KEYS)) doc[key] ||= [];
     nameInput.value = doc.name || 'Home';

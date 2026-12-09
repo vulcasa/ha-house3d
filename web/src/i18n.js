@@ -855,6 +855,7 @@ const ZH = {
   'Image added ({size}) — set its scale with two points': '图片已添加（{size}）— 用两点定标设置比例',
   'That file is not an image': '该文件不是图片',
   'Unlock the image first': '请先解锁图片',
+  'Show the image first': '请先显示图片',
   'Floor-plan image removed': '已删除楼层平面图',
   'Draw a room (or copy one) first': '请先画一个房间（或复制一个）',
   'Image fitted to {name}': '图片已适应{name}',
@@ -876,6 +877,12 @@ const ZH = {
   'Copies just this item to that floor, at the same coordinates. The copy is not linked to the same device.': '只把该对象复制到目标楼层的相同坐标。副本不会连接到相同设备。',
   '{name} copied to {floor}': '{name} 已复制到{floor}',
   'No room on {name} at that spot; draw one first': '{name}在该位置没有房间；请先画一个',
+  '{n} selected': '已选 {n} 项',
+  'Shift- or ⌘-click adds and removes items. Drag any selected item to move them all; Delete removes them all in one step.': '按住 Shift 或 ⌘ 点击可加入/移出选择。拖动任一选中项会一起移动；按 Delete 一次性删除全部。',
+  'That is on another floor': '该对象在其他楼层',
+  'Removed {n} items': '已删除 {n} 个对象',
+  'Shift-click / ⌘-click': 'Shift 点击 / ⌘ 点击',
+  'Add to the selection': '加入选择',
 
 };
 
