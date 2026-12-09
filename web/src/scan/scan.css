@@ -26,5 +26,11 @@
 .scan-job span { color: #9aa4b8; }
 .scan .pill { font-size: 12px; padding: 2px 8px; border-radius: 99px; background: rgba(255,255,255,.08); }
 .scan .pill.on { background: rgba(60,200,120,.2); color: #8ff0b8; }
+.scan .pill.bad { background: rgba(255,120,90,.18); color: #ffb3a4; }
+.scan-worker { font-size: 12px; color: #9aa4b8; margin-bottom: 6px; }
+.scan-worker.bad { color: #ffb3a4; }
+.scan-jobs-note { margin: 4px 0; }
+.scan-jobs-note:empty { display: none; }
+.scan-retry { padding: 4px 10px; }
 .scan .note.bad { color: #ff9a8a; }
 html.mode-scan, html.mode-scan body { background: #0b0f17; min-height: 100%; overflow: auto; }

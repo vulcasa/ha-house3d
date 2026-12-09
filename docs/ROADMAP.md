@@ -122,7 +122,7 @@ the panel and editor.
 | M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ◻ | today: rectangles and cut only | 4 d |
 | M5.4 | Polygon rooms / angled walls — deferred; changes plan model, wall generation, opening parameterisation and hit-testing | ◻ | only if real plans demand it | 5 d |
 | M5.5 | TV setup as a documented recipe (or blueprint) for common TV/soundbar/backlight combinations; the Python CLI stays the source of truth | ◻ | good dry-run + ownership checks already | 1 d |
-| M5.6 | Scan page polish: job status in Chinese, "no worker seen for N minutes" using a heartbeat (overlaps M1.9), retry button | ◻ | jobs can sit in `queued` forever | 0.5 d |
+| M5.6 | Scan page polish: job status in Chinese, "no worker seen for N minutes" using a heartbeat (overlaps M1.9), retry button | ✅ | [`scan.js`](../web/src/scan/scan.js): job pills (`queued`/`processing`/`done`/`error` → 排队中/处理中/已完成/失败), photo count, date line and the upload/queue messages all go through [`i18n.js`](../web/src/i18n.js) (`t()` for the sentences with numbers). [`worker.py`](../tools/pipeline/worker.py) writes `worker: { id, at }` into the `house3d-scans` dashboard (read-modify-write, best effort, throttled — see decisions), so the page shows "worker 最近在线：40 秒前" or the >3-minute warning. An `error` job gets a `重试` button that clears `error`/`started`/`worker` (and a stale `finished`), bumps `retries` and sets `status: queued` in the same read-modify-write, admin-gated and disabled while its write is in flight. `dispose()` teardown unchanged. Headless zh-Hans run on `web/dist` (Chrome 158, port 8096) asserted the four Chinese statuses, the old-heartbeat warning, the fresh "最近在线" line, and a simulated retry: disabled while writing, saved `queued` with `retries=1` and the four stale fields gone | 0.5 d |
 
 ---
 
@@ -249,6 +249,28 @@ overruled with one line.
     probe: no measurement, no resize observer, no layout thrash, and a panel view is decided by the
     browser (a definite parent height makes `height:100%` win). The fallback is capped at `70vh`
     so it can never be taller than the panel area it would sit in.
+
+## Decisions taken while unattended (2026-12-09, M5.6 run)
+
+13. **The worker heartbeat is a throttled dashboard write, at most one a minute**, not one per poll.
+    The page only warns after three minutes and the poll is every 20 s, so a write every poll would
+    put the jobs dashboard in Home Assistant's `.storage` (SD-card wear on the usual HA box) and
+    reload every open dashboard for no visible gain. The write is best effort and
+    read-modify-write: a save that fails never stops a scan, and `views`, `jobs` and any other key
+    of the dashboard config survive. No new dashboard is created — the heartbeat rides in the
+    existing `house3d-scans` config.
+14. **The heartbeat timestamp is local time without an offset**, exactly like the `created` /
+    `started` / `finished` values the worker already writes and the page already parses. The worker
+    PC and the tablet are in the same house, so this is consistent; if a worker ever runs in another
+    timezone the relative hint is off by the difference, and the fix belongs with the other job.
+15. **`重试` is offered for `error` jobs only, not for a long-`queued` one.** Re-queueing a queued job
+    changes nothing the worker acts on: a job stays `queued` only because no worker is polling, and
+    the heartbeat warning already says exactly that. An `error` job has a failed run to clear, so the
+    button clears `error`/`started`/`worker` and a stale `finished` from an earlier success (which
+    would contradict `queued`), bumps `retries`, and keeps the rest of the job untouched.
+16. **Status words are dictionary keys under their raw values** (`queued`, `processing`, `done`,
+    `error`), so `tr(j.status)` is the whole mapping and a status the page has never seen still
+    shows its raw word instead of disappearing.
 
 ## Definition of done (personal product line)
 
