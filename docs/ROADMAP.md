@@ -119,7 +119,7 @@ the panel and editor.
 |---|---|---|---|---|
 | M5.1 | **AI/MCP**: remove `agent/console.js`, `?mode=agent`, `island/`, `widgets.js`, the never-called `planMenu()` and the eager `createAgent()` — or implement a real endpoint. As shipped, the console fabricates a `trycloudflare` address and activity log and claims "private by design". Keep `plan-edit.js`: pure, validated, and the right base for the scan proposal path. | ✅ | Deleted `agent/console.js` + `console.css`, `agent/tools.js`, `island/` and `widgets.js`; dropped `?mode=agent`/`?mode=island`, `planMenu()`/`DEMO_PLANS`, `incoming.agent`/`agentLive`, `post('openAgent')`, the dead native menu and ⌘, block, `publishWidgets`, the AI badge/toast and their CSS. `plan-edit.js` kept with a comment. `npm run build` + `build:demo` pass; headless `index.html?lang=zh` and the panel harness render (6 scenes, 30 tiles) with no fatal. | 0.5 d |
 | M5.2 | Editor correctness: an undo step boundary at save; arrow-nudge moves the room's riders and openings like dragging does; `partOf` restricted to the same floor (today a part silently adopts the main room's floor); unique scene ids | ✅ | [`editor.js`](../web/src/editor/editor.js) `snapshot()` key never expires, the nudge path skips riders; `config.js` does not `unique(scene.id)` | 1 d |
-| M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ◻ | today: rectangles and cut only | 4 d |
+| M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ✅ (underlay, room areas, cross-floor copy, multi-select; furniture back-snapping still ◻) | [`config.js`](../web/src/config.js) `underlayOf()` + warning; [`editor.js`](../web/src/editor/editor.js) image import (1600 px, retried until under 1.5 MB), two-point scale, fit/opacity/lock/show/remove, room areas on plan and status line, copy room/part/light/AC/furniture/opening to another floor (new ids, one undo), Shift/⌘ multi-select with multi-drag and one-step Delete. `npm run build` passes; headless harness: import (15 KB from a 1000×700 PNG), calibration 6 → 10.818 m wide around the first point, undo/redo/save, broken src warned + ignored + kept through save, lock disables the three edit buttons, hide removes the layer, area 20.0 / 32.0 / 56.0 m², copy lands at the same rect with no duplicate ids and one undo, part copies with its main room, multi-select lists 3, drags all by exactly 1 m, deletes in one undo. Furniture back-snapping not in this item's scope | 4 d |
 | M5.4 | Polygon rooms / angled walls — deferred; changes plan model, wall generation, opening parameterisation and hit-testing | ◻ | only if real plans demand it | 5 d |
 | M5.5 | TV setup as a documented recipe (or blueprint) for common TV/soundbar/backlight combinations; the Python CLI stays the source of truth | ✅ | [`TV.md`](TV.md): prerequisites, dry-run/`--apply`/`--config`/`list`/`remove`, both screen-reading modes and `probe`, the four volume routes, the helpers/webhook/automations/script, per-lamp transitions (KAJPLATS/Tapo), security (`local_only`, git-ignored settings) and troubleshooting. Linked from the README's TV section; the README keeps the short version. | 1 d |
 | M5.6 | Scan page polish: job status in Chinese, "no worker seen for N minutes" using a heartbeat (overlaps M1.9), retry button | ◻ | jobs can sit in `queued` forever | 0.5 d |
@@ -320,6 +320,61 @@ overruled with one line.
 27. **M3.8 skipped on purpose**: a light chrome over the authored-dark 3D stage needs a full CSS
     palette pass and a contrast review, not a one-line `darkMode` switch. It is not low-risk while
     `three/` is being edited elsewhere; the dark UI remains the only themed surface this release.
+
+### M5.3 run
+
+28. **The underlay lives inside the plan** as a JPEG data URL, not as a second file, a media folder or
+    `localStorage`: save, export, import, the autosaved draft and the snapshot undo then carry it with
+    no second fetch path and no way for the picture and the rooms to drift apart (or be lost
+    separately). The cost is plan size, which is why the next decision bounds it.
+29. **Downscaled to 1600 px on the long side and JPEG 0.85, retried smaller** (0.85/0.8/0.7 of that
+    size, quality 0.8/0.75/0.7) until the encoded copy is under 1.5 MB, then refused with a size
+    message; transparent PNGs are flattened onto white, not black. A 4 MB photo therefore never
+    enters the plan, and an unusual photo still has a path in. The imported size is shown next to the
+    thumbnail so the price is visible.
+30. **Only `data:image/*` sources are accepted**, and a broken or oversized `src` or a missing
+    x/z/w/h is ignored with a warning instead of failing the plan. The editor keeps the original
+    `underlay` in its own copy of the plan, so opening and saving a plan from a newer build does not
+    silently delete what this build cannot draw — the same "warnings, not a hard stop" rule as M3.2.
+31. **One underlay per plan, drawn on every floor**: the same footprint usually repeats upstairs and
+    an optional plan-level field is what older readers can ignore. A per-floor image would need a
+    keyed map and a level picker; this is the smallest shape that models a real flat.
+32. **Two-point calibration scales around the first clicked point**, not the centre or the top-left:
+    the rooms already traced over that spot stay put, and the second point lands where the user
+    clicked it. The height follows the stored `h`, so setting `w` also fixes the aspect ratio.
+33. **"Fit to floor" contains, never stretches**: it preserves the image's aspect ratio and centres it
+    in the floor's bounding box. Stretching to the bounds would lie about proportions, and tracing is
+    the point of the feature.
+34. **The lock protects the picture's edit controls** (replace, fit, calibrate disabled), not the plan:
+    the image is always `pointer-events: none`, so there is no other interaction to protect. Opacity
+    and show stay available because they only change the view.
+35. **Areas count a room group once** (main rectangle plus its `partOf` parts), are shown for the
+    selected room in the inspector and under its dimensions on the plan, and the status line adds the
+    current floor's and the whole home's total — one decimal, m².
+36. **Cross-floor copy keeps the coordinates**, so an upstairs copy lands directly over the room
+    below; every id is regenerated (rooms, parts, lights, ACs; furniture and openings have no ids),
+    furniture and openings inside the rectangle come with the room, a part comes with its main room,
+    and device links are deliberately dropped: the copy is another room with its own devices, and two
+    plan items linked to one entity would make one lamp appear in two rooms. The copy is selected on
+    the target floor and the whole copy is one undo step.
+37. **A single lamp or AC with no room under it on the target floor is refused** with a message and no
+    undo step, instead of being left hanging in mid-air; furniture and openings have no room
+    dependency and may be copied anywhere.
+38. **Multi-select is implemented, with a deliberately small surface**: Shift/⌘-click on the plan or in
+    the list, current floor only, no keyboard-only multi-select, no multi-nudge or multi-rotate, and
+    deleting a room still leaves its furniture and openings in place (exactly as deleting a room on
+    its own already does). `sel` remains the primary item, so the inspector, every shortcut and the
+    phone layout keep working unchanged; the inspector lists the secondary selection above the
+    primary item's screen.
+39. **Pointer capture is now wrapped in `try/catch`** (desktop and phone plan handlers). A synthetic
+    pointer, or one the browser has already released, must not abort a gesture before it starts; the
+    headless tests drive the plan that way and this is the honest fix rather than a test-only path.
+40. **The underlay is not drawn in 3D** (out of scope, as agreed): it is a tracing aid for the plan
+    editor, and putting a photo on the 3D floor is a texture/UV feature, not an editor one.
+41. **One narrow test hook**: `window.__editor.underlayFile(file)` does exactly what the import button
+    does with the chosen file, because a headless browser cannot drive a file picker. It is the only
+    new API surface and it disappears with `dispose()` along with the rest of `__editor`.
+
 ## Definition of done (personal product line)
 
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;

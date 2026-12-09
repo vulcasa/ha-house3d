@@ -31,6 +31,7 @@ Every item is centred on `pos` (`[x, z]` metres, x east, z south) and faces +z b
 | `presence`, `moving`, `distance`, `inBed` | presence | Entities of a presence sensor (e.g. an LD2410 radar). A figure stands at the measured distance in the direction the sensor faces, sways while moving, lies on the nearest bed when in bed. |
 | `ySnap: false` | small devices | Don't sit on the furniture underneath (soundbars, table lamps, speakers do by default). |
 | `type: "thermostat"` | ac | A wall screen instead of a split AC. |
+| `underlay: { src, x, z, w, h, opacity, hidden, locked }` | plan | A photo or scan of the real floor plan, drawn under the rooms to trace over. `x`/`z` is its top-left corner and `w`/`h` its size in metres; `src` is an image data URL (JPEG/PNG/WebP/GIF, at most 1.5 MB decoded), so the picture travels inside the plan and through Home Assistant's config store. `opacity` is 0.05–1 (default 0.55), `hidden` hides it, `locked` protects it from replace/fit/calibrate. Optional and additive: older plans have none, readers that don't know the field ignore it, and a broken one is dropped with a warning. |
 
 ## Found automatically (nothing to configure)
 
