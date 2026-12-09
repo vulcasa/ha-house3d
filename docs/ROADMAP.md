@@ -374,6 +374,11 @@ overruled with one line.
 41. **One narrow test hook**: `window.__editor.underlayFile(file)` does exactly what the import button
     does with the chosen file, because a headless browser cannot drive a file picker. It is the only
     new API surface and it disappears with `dispose()` along with the rest of `__editor`.
+42. **Rooms are drawn translucent while the image is shown** (`fill-opacity: 0.5` on the room
+    rectangle): the image still sits under the rooms in z-order, but an opaque floor would hide the
+    very scan the user is tracing — the first screenshot of this run showed a completely invisible
+    image once rooms covered it. It changes nothing when there is no visible underlay, and the
+    furniture, labels and selection outlines stay fully opaque.
 
 ## Definition of done (personal product line)
 

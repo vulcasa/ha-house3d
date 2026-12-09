@@ -1545,7 +1545,9 @@ export async function bootEditor(root, options = {}) {
       const main = doc.rooms.find((m) => m.id === groupOf(r)) || r;
       const united = grouped.has(r.id);
       kids.push(sv('g', { class: `p-room${united ? ' united' : ''}${main.active === false ? ' inactive' : ''}${isSel('room', i) ? ' sel' : ''}${isMulti('room', i) ? ' multi' : ''}`, 'data-kind': 'room', 'data-index': i },
-        sv('rect', { x, y: z, width: w, height: d, fill: FLOOR_FILL[main.floor] || FLOOR_FILL.oak }),
+        // With a floor-plan image under them, rooms are drawn translucent: the image stays under
+        // the rooms (z-order) but remains visible through their floors, which is the point of tracing.
+        sv('rect', { x, y: z, width: w, height: d, fill: FLOOR_FILL[main.floor] || FLOOR_FILL.oak, 'fill-opacity': ul && !ul.hidden ? 0.5 : null }),
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 - 0.02, class: 'p-label' }, r.name || r.id),
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 + 0.3, class: 'p-dim' }, `${fix(w)} × ${fix(d)}`),
         isSel('room', i) ? svText({ x: x + w / 2, y: z + d / 2 + 0.66, class: 'p-area' }, tf('{area} m²', { area: m2(roomArea(r)) })) : null));
