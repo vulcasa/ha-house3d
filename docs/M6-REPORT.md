@@ -1,7 +1,7 @@
 # M6.1 acceptance report — House 3D in the disposable Home Assistant sandbox
 
 - **Runs:** Run 1 on 2026-12-09 18:02–18:20 CST, Run 2 on 2026-12-09 18:23–18:29 CST, Run 3 on
-  2026-12-09 18:31–18:35 CST (UTC+8), read-only sandbox.
+  2026-12-09 18:31–18:35 CST, Run 4 on 2026-12-09 18:37–18:40 CST (UTC+8), read-only sandbox.
 - **Sandbox:** <http://192.168.2.64:8124/> — Home Assistant **2026.12.1**, container `house3d-ha-sandbox`
   (`18a8f7dff487…`), started `2026-12-09T05:54:45Z`.
 - **Accounts:** `house3d-admin` (owner/admin, `zh-Hans`) and `family` (non-admin, `system-users`).
@@ -10,17 +10,17 @@
   1184×757 panel measurement), SwiftShader; CDP `hassTokens` injection for the owner; `family` was
   logged in through the real login form in Run 1 and the still-valid session token was reused in Run 2.
 - **Builds:** Run 1 started on `7f98b2e03df6` and ended on `56d48934fd3a` (another agent installed the
-  blank-page fix mid-run); Run 2 tested `6b7419738ccc`; **Run 3 tested `4536e7536890`** (resource
-  `/local/house3d/panel.js?v=4536e7536890`), the build with the `:is(house3d-card, house3d-panel)`
-  shadow-root scoping fix. The sandbox has a seeded plan named **"Sandbox Home"** (`house3d_format: 1`).
+  blank-page fix mid-run); Run 2 tested `6b7419738ccc`; Run 3 tested `4536e7536890`; **Run 4 tested
+  `2ff2b8c929e0`** (resource `/local/house3d/panel.js?v=2ff2b8c929e0`), which measures the card element
+  for the split layout. The sandbox has a seeded plan named **"Sandbox Home"** (`house3d_format: 1`).
 
-## Final verdict (after Run 3, build 4536e7536890)
+## Final verdict (after Run 4, build 2ff2b8c929e0)
 
 | # | Item | Verdict | Key evidence |
 |---|---|---|---|
-| 1 | Resource registered: one, module | **PASS** | Settings → Dashboards → Resources shows one row `/local/house3d/panel.js?v=4536e7536890`, type **JavaScript 模块**; `lovelace/resources/list` agrees. |
-| 2 | `/house-3d` shows header + 3D stage | **PASS** | Fresh tab: header `Sandbox Home`, 3D canvas 960×844 (900 px viewport) / 960×757 (813 px) with WebGL; console clean. |
-| 3 | Card fills the panel view (no letterboxing/strip) | **PASS (caveat)** | Fill fixed: card = view = 1184×844 at 1440×900 and 1184×757 at 1440×813; stage 960×844/757 on the left; panel 224×780/693 at x=1216, inside the clip. Rooms and devices are reachable (both scroll). **Caveat:** the scenes row is not scrollable and the last scene, “Away”, is off-screen at x≈1451 — a small remaining defect. See Run 3. |
+| 1 | Resource registered: one, module | **PASS** | Settings → Dashboards → Resources shows one row `/local/house3d/panel.js?v=2ff2b8c929e0`, type **JavaScript 模块**; `lovelace/resources/list` agrees. |
+| 2 | `/house-3d` shows header + 3D stage | **PASS** | Fresh tab: header `Sandbox Home`, 3D canvas 704×844 (900 px viewport) / 704×757 (813 px) with WebGL; console clean. |
+| 3 | Card fills the panel view (no letterboxing/strip) | **PASS** | Card = view = 1184×844 at 1440×900 and 1184×757 at 1440×813; stage **704×844/757** at x=256; panel **480×780/693** at x=960. All six scenes fit inside 976–1440 (Away at 1369–1440), hit-test to their buttons, and clicking Away activates it; rooms (496 px) and devices (1491 px list) remain reachable. See Run 4. |
 | 4 | Editor overlay opens, covers, plan visible, closes | **PASS** | Overlay 0,0,1440,900, plan 155 shapes, close returns to viewer. |
 | 5 | Scan overlay opens/closes, no console errors | **PASS** | Overlay 0,0,1440,900; closes; no errors. |
 | 6 | Kiosk hides/restores HA sidebar and header | **PASS** | Sidebar 255→0 + `display:none`, header 56→0; restored on second tap. |
@@ -31,13 +31,48 @@
 | 11 | Corrupt-plan recovery | **NOT TESTED** | Would write `house3d-data`; sandbox read-only. |
 | 12 | Server-side resource/dashboards/configs | **PASS** | Resource matches build; three dashboards/flags; house-3d panel view + `custom:house3d-card`; family reads "Sandbox Home"; scans dashboard `require_admin`. |
 
-**Release status: nearly ready.** All the original blockers are fixed: the page renders, the card
-fills the panel, the controls are back on-screen, `?lang=en` works, and `family` sees the seeded plan.
-One small layout defect remains (the scenes row clips “Away” and cannot scroll), and items 9–11 are
-still unexercised. **9 PASS (item 3 with the scenes caveat), 0 FAIL, 3 NOT TESTED.**
+**Release status: layout blockers cleared.** The page renders, the card fills the panel, all six
+scenes and the room/device controls are usable, `?lang=en` works, and `family` sees the seeded plan.
+The only open acceptance work is items 9–11 (not tested in this read-only sandbox).
+**9 PASS, 0 FAIL, 3 NOT TESTED.**
 
-Items 2, 3 and 8 were re-verified on `4536e7536890`; items 1, 4–7 and 12 carry over from Run 2 (the
-Run 3 change is layout CSS only).
+Items 2 and 3 were re-verified on `2ff2b8c929e0`; item 8 carries over from Run 3, and items 1, 4–7
+and 12 from Run 2 (the later changes are layout CSS only).
+
+## Run 4 (build 2ff2b8c929e0)
+
+- **When:** 2026-12-09 18:37–18:40 CST.
+- **HA:** 2026.12.1; **build:** `2ff2b8c929e0` (`build.txt` and the resource URL match).
+- **Plan store:** `house3d-data` → `house3d_format: 1`, `house3d_plan.name = "Sandbox Home"`.
+- **Console:** 2 `[house3d] quality: high` info logs, **0 exceptions, 0 failed requests**.
+- **Screenshots:** `/tmp/m6-shots/02-run4-viewer-900.png`, `03-run4-813.png`,
+  `03-run4-scenes-900.png`, `03-run4-away-clicked.png`, `03-run4-devices-scrolled.png`.
+
+### Item 3 — PASS (scenes caveat cleared)
+
+At **1440×900**: card/view/clip **1184×844**; stage **704×844 at x=256**; panel **480×780 at x=960**
+(right edge 1440); scene row 464 px at x=976. At **1440×813**: card/view/clip **1184×757**; stage
+**704×757**; panel **480×693**; scene row at x=976. Scenes and panel are inside the clip.
+
+All six scene buttons fit inside 976–1440 and hit-test to themselves via
+`shadowRoot.elementFromPoint` (the hit at the centre is `BUTTON.scene`):
+
+| Scene | x range | Clipped? | Hit-test at centre |
+|---|---|---|---|
+| Bright | 976–1047 | no | `BUTTON.scene` |
+| Cozy | 1055–1126 | no | `BUTTON.scene` |
+| Movie | 1133–1204 | no | `BUTTON.scene` |
+| Dinner | 1212–1283 | no | `BUTTON.scene` |
+| Night | 1291–1362 | no | `BUTTON.scene` |
+| **Away** | **1369–1440** | **no** | `BUTTON.scene` → active after the click |
+
+Clicking **Away** at both heights leaves it active (active count 1; the header stays
+`0 / 13 盏灯亮着`), so the last scene is genuinely tappable. No scene is clipped.
+
+The other controls still work: `.rooms` is 496 px wide (scrollWidth = clientWidth = 496, no overflow),
+the last room “Kitchen” sits at x=1365–1412 inside the viewport; `.devices` scrolls (1491 / 628 at 900,
+1491 / 541 at 813) and the last tile “Fridge” reaches y=816 / 729, inside the panel. The 3D stage is
+704 px wide and 844 / 757 tall, the panel 480 px — matching the lead's 704/480 expectation.
 
 ## Run 2 (build 6b7419738ccc)
 
@@ -148,7 +183,7 @@ still applies: `require_admin` is not enforced on the `lovelace/config` websocke
 - **Screenshots:** `/tmp/m6-shots/02-run3-viewer-900.png`, `03-run3-813.png`,
   `03-run3-devices-scrolled.png`, `03-run3-scenes-scrolled.png`, `08-run3-en.png`, `08-run3-zh.png`.
 
-### Item 3 — PASS on the fill, one scenes-row defect remains
+### Item 3 — PASS on the fill, one scenes-row defect remained (superseded by Run 4)
 
 At **1440×900**: `hui-view`, `<house3d-card>`, `.card` and `.card-clip` are all **1184×844**. The
 stage is **960×844 at x=256** (left half), the panel is **224×780 at x=1216** (right edge 1440); both
@@ -217,42 +252,48 @@ Uncaught (in promise) TypeError: Cannot read properties of null (reading 'replac
 `/tmp/m6-shots/02-blank-7f98b2e03df6.png`, captured by replaying the sandbox's own
 `/config/www/house3d.backup-7f98b2e03df6` through CDP request interception.
 
-## Remaining issues (after Run 3)
+## Remaining issues (after Run 4)
 
-1. **Scenes row clips “Away” (item 3 caveat).** The card now fills the panel and the controls are
-   on-screen; rooms and devices scroll correctly. The `.scenes` row has `overflow-x: visible`, so on the
-   224 px panel “Night” is partly and “Away” is fully outside the 1440 px viewport, with no scroll
-   container. Fix by making `.scenes` scrollable or by computing the split from the card's width so the
-   panel is 480 px rather than 224 px. This is the only remaining layout defect.
-2. **Items 9–11 are still not tested** (`panel_custom` YAML + restart, install/upgrade/reload,
+1. **Items 9–11 are still not tested** (`panel_custom` YAML + restart, install/upgrade/reload,
    corrupt-plan recovery). They need a disposable sandbox where config/restart/data writes are allowed.
+2. No known layout defect remains: the page renders, the card fills the panel, all six scenes including
+   “Away” are visible and tappable, rooms/devices scroll, and `?lang=en` works.
 
-The blank page, 440 px letterboxing, the clipped control panel, `?lang=en` and the missing real plan are
-**fixed** in `4536e7536890`.
+The blank page, 440 px letterboxing, the clipped panel, the 224 px panel/scenes clipping, `?lang=en`
+and the missing real plan are **fixed** in `2ff2b8c929e0`.
 
 ## What the lead should fix before release
 
-1. **Clear the scenes-row defect (small):** either give `.scenes` an `overflow-x:auto` lane, or compute
-   the split from the card's width (1184 px → panel 480 px, `start=704`) instead of `innerWidth`
-   (1440 px → `start=960`, panel 224 px). The card-width fix also removes the truncated device labels
-   (“C… / Fa…”) caused by the 100 px tiles.
-2. **Run items 9–11** in a disposable sandbox and record the results in this report.
-3. Re-check item 3 after the scenes fix; items 2, 7 and 8 are confirmed and need no rework.
+1. **Run items 9–11** in a disposable sandbox and record the results in this report. This is the only
+   open acceptance work; all layout checks now pass.
+2. No product-code fix is required from this run: item 3 is clean, items 2 and 8 are confirmed on the
+   current build, and items 1, 4–7 and 12 were confirmed earlier (the later changes are layout CSS only).
 
 ## Notes and minor observations
 
-- The console is clean in a fresh tab on both `6b7419738ccc` and `4536e7536890` (Run 3: four quality
-  info logs, zero exceptions). The old `7f98b2e03df6` error visible in a reused tab is Chrome replaying
-  the previous document's log entries; it is not produced by the new builds.
+- The console is clean in a fresh tab on `6b7419738ccc`, `4536e7536890` and `2ff2b8c929e0` (Run 4:
+  two quality info logs, zero exceptions). The old `7f98b2e03df6` error visible in a reused tab is
+  Chrome replaying the previous document's log entries; it is not produced by the new builds.
 - `?lang=en` now wins over `hass.language`; plan/room names stay as user data in both languages.
 - `house-3d` is a panel view with `custom:house3d-card`; `house3d-data` and `house3d-scans` are storage
   dashboards with no views (used as key/value stores), as designed.
-- The resource URL and `build.txt` match at the end of Run 3 (`4536e7536890`). Install first, then
+- The resource URL and `build.txt` match at the end of Run 4 (`2ff2b8c929e0`). Install first, then
   `setup_dashboard.py`, as documented.
-- Run 3 confirms the lead's measurements at 1440×813 exactly (card 1184×757, stage 960×757, panel
-  224×693 at x=1216) and scales correctly at 1440×900 (card 1184×844, stage 960×844, panel 224×780).
+- Run 3 confirmed the 960/224 layout; Run 4 confirms the corrected card-width layout: at 1440×813
+  card 1184×757, stage 704×757, panel 480×693 at x=960; at 1440×900 card 1184×844, stage 704×844,
+  panel 480×780. The scenes row is 976–1440 with all six scenes visible.
 
 ## Evidence
+
+Run 4 screenshots:
+
+| Path | What |
+|---|---|
+| `/tmp/m6-shots/02-run4-viewer-900.png` | viewer at 1440×900: card 1184×844, stage 704×844, panel 480×780 |
+| `/tmp/m6-shots/03-run4-813.png` | viewer at 1440×813: card 1184×757, stage 704×757, panel 480×693 |
+| `/tmp/m6-shots/03-run4-scenes-900.png` | all six scenes Bright…Away inside 976–1440 |
+| `/tmp/m6-shots/03-run4-away-clicked.png` | “Away” active after the tap |
+| `/tmp/m6-shots/03-run4-devices-scrolled.png` | device list scrolled to the last tile |
 
 Run 3 screenshots:
 
@@ -281,7 +322,7 @@ Run 1 screenshots: `/tmp/m6-shots/01-resources.png`, `02-blank-7f98b2e03df6.png`
 `02-house-3d-viewer.png`, `03-card-size.png`, `04-editor-overlay.png`, `05-scan-overlay.png`,
 `06-kiosk-on.png`, `06-kiosk-off.png`, `07-family-viewer.png`, `08-zh-Hans.png`, `08-en.png`.
 
-Machine-readable captures: `/tmp/m6-shots/evidence/` — Run 3 (`run3.json`, `run3-reach.json`,
+Machine-readable captures: `/tmp/m6-shots/evidence/` — Run 4 (`run4.json`), Run 3 (`run3.json`, `run3-reach.json`,
 `run3-scroll.json`, `run3-scenes.json`, `run3-away.json`), Run 2 (`run2-admin.json`, `run2-fresh.json`,
 `run2-813.json`, `run2-rootcause.json`, `run2-family.json`, `run2-family-save.json`,
 `run2-resources.json`, `run2-ws-state.json`, `run2-ws2.json`) and Run 1 (`replay-old.json`,
