@@ -458,8 +458,12 @@ export function setLang(value) {
   if (next === lang) return lang;
   lang = next;
   try {
-    document.documentElement.lang = next === 'zh' ? 'zh-Hans' : 'en';
+    // The attribute drives the CSS font stack. The document language is only ours to set on the
+    // standalone page; inside Home Assistant the page language belongs to Home Assistant.
     document.documentElement.dataset.lang = next;
+    if (document.documentElement.classList.contains('house3d-host')) {
+      document.documentElement.lang = next === 'zh' ? 'zh-Hans' : 'en';
+    }
   } catch { /* no document (tests) */ }
   return lang;
 }

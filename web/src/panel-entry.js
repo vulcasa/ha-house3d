@@ -14,7 +14,7 @@
 // module resource: `/local/house3d/panel.js?v=<build>`.
 
 import css from './style.css?inline';
-import { setLang } from './i18n.js';
+import { setLang, currentLang } from './i18n.js';
 
 function injectStyles() {
   if (document.getElementById('house3d-style')) return;
@@ -27,7 +27,9 @@ function injectStyles() {
 class House3DPanel extends HTMLElement {
   #hass = null;
   #app = null;
+  #started = false;
   #mounted = false;
+  #mountTimer = 0;
   #overlay = null;
   #config = null;
   #route = null;
@@ -38,6 +40,9 @@ class House3DPanel extends HTMLElement {
     // The rest of the app reads Home Assistant through ha.js#getHass(), which looks here first.
     window.__HASS__ = hass;
     if (hass.language) setLang(hass.language);
+    // Home Assistant may set properties before or after the element is connected: mount on the
+    // first hass either way, so the viewer never starts against the demo plan.
+    if (this.isConnected) this.#mount();
   }
 
   get hass() { return this.#hass; }
@@ -50,17 +55,28 @@ class House3DPanel extends HTMLElement {
   setConfig(config) { this.#config = config || {}; }
 
   connectedCallback() {
-    if (this.#mounted) return;
-    this.#mounted = true;
+    if (this.#started) return;
+    this.#started = true;
     injectStyles();
     this.#app = document.createElement('div');
     this.#app.id = 'app';
+    this.#app.lang = currentLang() === 'zh' ? 'zh-Hans' : 'en';
     this.appendChild(this.#app);
     if (this.#hass) window.__HASS__ = this.#hass;
     window.__HOUSE_ROUTER__ = {
       openEditor: (options) => this.#open('editor', options),
       openScan: (room) => this.#open('scan', { room }),
     };
+    // Normally hass arrives first and mounts at once. The timer keeps the standalone demo and a
+    // page that framed the module without Home Assistant working (they get the demo plan).
+    this.#mountTimer = setTimeout(() => this.#mount(), 1500);
+    if (this.#hass) this.#mount();
+  }
+
+  #mount() {
+    if (this.#mounted) return;
+    this.#mounted = true;
+    clearTimeout(this.#mountTimer);
     import('./main.js').catch((error) => {
       this.#app.textContent = `House 3D could not start: ${error?.message || error}`;
       console.error('[house3d] panel failed to start', error);
