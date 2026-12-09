@@ -27,8 +27,45 @@ export function lightColor(state, out = new THREE.Color()) {
 
 const DARK = '#23262e';
 
+// house3d: lamp brightness / glare tuning. These are the knobs to turn if the lamps read too
+// hot or too dim; everything below derives from them (world.js reads exposure and bloom from
+// the same object, so the lit surfaces and the glow stay in step).
+//   gain            scales every fixture's real light (spot/point intensity), i.e. the light on
+//                   the room and the reflections. This is what a "lamp brightness" slider scales.
+//   emissiveBase    brightness of the bulb/shade itself when fully on (before level and hover).
+//   emissiveLevel   extra body brightness per level (level^0.7); keep it below ~0.6 so a bulb
+//                   never clips to white (a white-hot bulb is what bloomed the walls).
+//   hover           extra body glow while a fixture is hovered/picked.
+//   exposure        renderer tone-mapping exposure (applies to the whole scene).
+//   bloomStrength   how much of the bloom is added back in the composite.
+//   bloomThreshold  HDR luminance a pixel needs before it blooms; above 1 keeps walls/reflections
+//                   out of the glow (only genuinely hot speculars and the bulb bloom).
+//   bloomKnee       soft edge of that threshold.
+// Tune live from the URL: ?lamp=0.6 scales gain, body glow and bloom strength (0.1 .. 2).
+export const LAMP_TUNING = Object.freeze({
+  gain: 0.58,
+  emissiveBase: 0.33,
+  emissiveLevel: 0.60,
+  hover: 0.15,
+  exposure: 0.94,
+  bloomStrength: 0.16,
+  bloomThreshold: 1.15,
+  bloomKnee: 0.5,
+});
+
+/** 1 by default; ?lamp=0.6 dims every lamp to 60% (clamped to 0.1 .. 2). */
+export function lampScale() {
+  try {
+    const v = Number(new URLSearchParams(location.search).get('lamp'));
+    return Number.isFinite(v) && v > 0 ? Math.min(2, Math.max(0.1, v)) : 1;
+  } catch {
+    return 1;
+  }
+}
+
 // house3d: global lamp gain, tuned down after the lamps read as over-exposed on a dark stage.
-const LAMP_GAIN = 0.85;
+const LAMP_SCALE = lampScale(); // the body glow follows the same ?lamp= override as the light
+export const LAMP_GAIN = LAMP_TUNING.gain * LAMP_SCALE;
 
 function glowMaterial() {
   return new THREE.MeshStandardMaterial({ color: '#8d8f96', roughness: 0.6, emissive: '#000000', emissiveIntensity: 1 });
@@ -657,11 +694,14 @@ export class LightUnit {
       l.intensity = l.userData.max * out * LAMP_GAIN;
       l.color.copy(this.color);
     }
-    // Lamp bodies stay faintly readable when off and hot enough to bloom when on.
-    const e = this.level > 0.001 && this.lightOn ? (0.65 + 1.25 * Math.pow(this.level, 0.7)) * this.glowScale : 0;
+    // Lamp bodies stay faintly readable when off and glow warmly when on, without clipping to
+    // white (see LAMP_TUNING: the old 0.65 + 1.25·level^0.7 was what made bulbs white-hot).
+    const e = this.level > 0.001 && this.lightOn
+      ? (LAMP_TUNING.emissiveBase + LAMP_TUNING.emissiveLevel * Math.pow(this.level, 0.7)) * this.glowScale * LAMP_SCALE
+      : 0;
     for (const m of this.glow) {
       m.emissive.copy(this.color);
-      m.emissiveIntensity = e + this.hover * 0.35;
+      m.emissiveIntensity = e + this.hover * LAMP_TUNING.hover * LAMP_SCALE;
       if (this.level < 0.001) m.emissive.copy(tmp.set('#5b6b93'));
       m.color.copy(tmp.set('#8d8f96')).lerp(this.color, this.lightOn ? Math.min(1, this.level * 2) : 0);
     }

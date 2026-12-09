@@ -2,6 +2,7 @@ import { loadRawConfig, normalize, isLinked, warningText } from './config.js';
 import { tr, t as tf } from './i18n.js';
 import { createStore } from './store.js';
 import { createWorld } from './three/world.js';
+import { QUALITY } from './three/quality.js';
 import { createPanel } from './ui/panel.js';
 import { h } from './ui/dom.js';
 import { phoneLayout, sameLayout } from './ui/layout.js';
@@ -57,6 +58,72 @@ function openEditor(options) {
   u.searchParams.set('mode', 'editor');
   if (options?.section) u.searchParams.set('section', options.section);
   location.href = u.toString();
+}
+
+// house3d (debug): a small fixed FPS readout at the top-right of the 3D stage.
+// It sits in the DOM (not in the canvas), so it never shifts layout; `pointer-events: none` keeps
+// it out of the way and the timer only reads world.stats() — it never calls wake(), so the
+// demand-driven render loop still idles (and the badge then shows "—").
+// ?fps=0 hides it; a software rasteriser gets a "软件渲染" label (see three/quality.js).
+function mountFpsBadge(world, panel) {
+  if (new URLSearchParams(location.search).get('fps') === '0') return null;
+  const text = h('span', { i18n: false }, 'FPS — · — ms · — calls');
+  const badge = h('div', { i18n: false, role: 'status', 'aria-live': 'off', style: {
+    position: 'fixed',
+    top: 'calc(env(safe-area-inset-top, 0px) + 62px)',
+    right: '8px',
+    zIndex: '3', // above .stage (1) and .tint (2), below .top (5) and sheets/menus
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '4px 9px',
+    borderRadius: '999px',
+    border: '1px solid rgba(255, 255, 255, 0.16)',
+    background: 'rgba(10, 14, 26, 0.82)',
+    color: '#dfe7f7',
+    font: '600 10.5px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    fontVariantNumeric: 'tabular-nums',
+    letterSpacing: '0.01em',
+    whiteSpace: 'nowrap',
+    pointerEvents: 'none',
+    userSelect: 'none',
+    boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
+  } }, text);
+  if (QUALITY.software) {
+    const soft = h('span', { i18n: false, style: { color: '#ffcf6b' } }, '· 软件渲染');
+    badge.append(soft);
+  }
+  badge.title = `house3d debug · quality: ${QUALITY.low ? 'low' : 'high'} (${QUALITY.source})`
+    + ` · GPU: ${QUALITY.gpu || 'unknown'}`
+    + ' · "—" while idle (the stage only draws when something changes) · ?fps=0 hides this';
+  badge.dataset.quality = QUALITY.low ? 'low' : 'high';
+  // Inside the card, not a sibling of it: .card sets isolation:isolate, so a badge appended to
+  // #app would sit in the root stacking context and float above the card's sheets/ring/confirm.
+  // In the card's context z-index 3 is above .stage (1) and .tint (2), below .sheet (4), .top (5)
+  // and the dialogs (40/50); it is still under #app, so it works in the HA shadow root too.
+  const host = panel.canvas.closest('.card') || app;
+  host.append(badge);
+
+  // Keep it over the stage's right edge (on a wide layout the control panel starts there);
+  // on a phone the stage is full width, so this is simply 8 px from the window's right.
+  const place = () => {
+    const r = panel.canvas.getBoundingClientRect();
+    const right = r.width ? Math.max(8, window.innerWidth - r.right + 8) : 8;
+    badge.style.right = `${Math.round(right)}px`;
+  };
+  new ResizeObserver(place).observe(panel.canvas);
+  window.addEventListener('resize', place, { passive: true });
+
+  const update = () => {
+    const s = world.stats();
+    text.textContent = s.idle || s.fps == null
+      ? 'FPS — · — ms · — calls'
+      : `FPS ${s.fps} · ${s.ms} ms · ${s.calls} calls`;
+  };
+  place();
+  update();
+  setInterval(update, 500); // ~2×/s; reading stats only, never waking the renderer
+  return badge;
 }
 
 function fatal(title, error, actions = []) {
@@ -331,6 +398,7 @@ async function boot() {
   else if (store.lightCfg.has(opened)) panel.openSheet({ kind: 'light', id: opened });
 
   show();
+  mountFpsBadge(world, panel);
   post('ready', { summary: store.summary() });
   window.__house = { store, world, panel, config }; // handy in the dev console
 }

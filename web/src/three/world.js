@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildHouse } from './house.js';
 import { buildFurniture } from './furniture.js';
-import { LightUnit } from './lights.js';
+import { LightUnit, LAMP_TUNING, lampScale } from './lights.js';
 import { makeClimateUnit } from './ac.js';
 import { buildZones } from './zones.js';
 import { createPresence } from './presence.js';
@@ -46,7 +46,11 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   const listen = (type, fn, opts = {}) => canvas.addEventListener(type, fn, { ...opts, signal: listening.signal });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, G.pixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.98;
+  // house3d: scene-wide exposure; the lamp constants live in three/lights.js (LAMP_TUNING).
+  renderer.toneMappingExposure = LAMP_TUNING.exposure;
+  // house3d: the FPS badge reads renderer.info per frame, so it must not reset between the
+  // scene and the bloom passes; draw() resets it once at the top of every frame instead.
+  renderer.info.autoReset = false;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // the model is static: shadow maps are rendered once
@@ -398,7 +402,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.3, 0.5, 0.95));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), LAMP_TUNING.bloomStrength * lampScale(), LAMP_TUNING.bloomKnee, LAMP_TUNING.bloomThreshold));
     composer.addPass(new OutputPass());
     composer.setPixelRatio(renderer.getPixelRatio());
     if (width && height) composer.setSize(width, height);
@@ -408,7 +412,12 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   const bufferSize = new THREE.Vector2();
   function ensureBloom() {
     if (bloom) return;
-    bloom = new LiteBloom(renderer, { samples: G.glowSamples ?? 0 });
+    bloom = new LiteBloom(renderer, {
+      samples: G.glowSamples ?? 0,
+      strength: LAMP_TUNING.bloomStrength * lampScale(),
+      threshold: LAMP_TUNING.bloomThreshold,
+      knee: LAMP_TUNING.bloomKnee,
+    });
     renderer.getDrawingBufferSize(bufferSize);
     bloom.setSize(bufferSize.x, bufferSize.y);
   }
@@ -516,12 +525,36 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     }
   }
 
+  // house3d: rolling stats for the debug FPS badge (main.js). `ms` is an EMA of the interval
+  // between drawn frames (refreshes skipped by the maxFps cap are not draws), `calls` the draw
+  // calls of the last frame. renderer.info.autoReset is off, so calls covers the scene and every
+  // bloom pass of that frame; draw() resets it once at the top.
+  const frameStats = { ms: 0, fps: 0, calls: 0, lastDrawAt: 0, ready: false };
+  function noteDraw() {
+    const now = performance.now();
+    const gap = frameStats.lastDrawAt ? now - frameStats.lastDrawAt : 0;
+    if (gap > 0 && gap < 1000) {
+      // The first draw after an idle spell has a meaningless gap (it includes the idle time):
+      // take it as the starting point and show numbers from the next drawn frame on.
+      if (frameStats.ready) frameStats.ms = frameStats.ms + (gap - frameStats.ms) * 0.2;
+      else { frameStats.ms = gap; frameStats.ready = true; }
+      frameStats.fps = 1000 / frameStats.ms;
+    } else {
+      frameStats.ms = 0; // first frame, or back from idle: start the average afresh
+      frameStats.fps = 0;
+      frameStats.ready = false;
+    }
+    frameStats.lastDrawAt = now;
+  }
+
   const draw = (dt) => {
+    noteDraw();
+    renderer.info.reset(); // aggregate calls over the scene + bloom passes (see frameStats)
     const t0 = benchCpu ? performance.now() : 0;
     if (benchCpu) benchDrawn.push(t0);
-    if (benchCpu) renderer.info.reset();
     drawFrame(dt);
     checkGpu(performance.now());
+    frameStats.calls = renderer.info.render.calls;
     if (benchCpu) {
       benchCpu.push(performance.now() - t0);
       benchInfo.calls = renderer.info.render.calls;
@@ -964,7 +997,6 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   let last = 0;
   let awake = 0;       // frames still owed after the last change
   let running = false;
-  let shadowAz = baseAz; // where the moon was when its shadows were last drawn
 
   function wake(frames = 2) {
     awake = Math.max(awake, frames);
@@ -1035,12 +1067,15 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
       if (Math.abs(o - g) > 0.005) { m.material.opacity = o + (g - o) * (1 - Math.exp(-dt * 8)); active = true; }
       else if (o !== g) { m.material.opacity = g; active = true; }
     }
-    if (shadowFrames > 0 || (!active && (wallsMoved || Math.abs(rig.az - shadowAz) > 1))) {
+    // house3d: shadow maps do not depend on the camera (sun and lamps are fixed relative to the
+    // model), so orbiting never invalidates them. Only wall motion and the first frames after a
+    // change redraw them; the old "moon followed the camera" rule re-rendered every shadow map
+    // once per camera settle for nothing.
+    if (shadowFrames > 0 || (!active && wallsMoved)) {
       if (shadowFrames > 0 || wallsMoved) for (const shadow of lampShadows) shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
       shadowFrames = Math.max(0, shadowFrames - 1);
       wallsMoved = false;
-      shadowAz = rig.az;
       active = true;
     }
     if (active || awake > 0) {
@@ -1181,7 +1216,6 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
         let last = 0;
         benchCpu = [];
         benchDrawn = [];
-        renderer.info.autoReset = false;
         const t0 = performance.now();
         const q = (a, p) => {
           const s = [...a].sort((x, y) => x - y);
@@ -1198,7 +1232,6 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
           const drawnAt = benchDrawn;
           const gaps = drawnAt.slice(1).map((t, i) => t - drawnAt[i]);
           benchCpu = null;
-          renderer.info.autoReset = true;
           rig.goal.az = az0;
           frameGoal();
           wake(3);
@@ -1286,6 +1319,19 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     },
 
     isRunning: () => running,
+
+    // house3d: debug FPS readout for the badge in main.js. The loop is demand-driven, so while
+    // the scene is idle nothing is drawn and fps/ms/calls are null ("—" in the badge).
+    stats() {
+      const idle = !frameStats.lastDrawAt || performance.now() - frameStats.lastDrawAt > 1000;
+      const show = !idle && frameStats.ready;
+      return {
+        idle: !show,
+        fps: show ? Math.round(frameStats.fps) : null,
+        ms: show ? Math.round(frameStats.ms * 10) / 10 : null,
+        calls: show ? frameStats.calls : null,
+      };
+    },
 
     // keepRenderer: the renderer goes on to a new world (see `renderer` above), so this frees what
     // the scene holds on the GPU instead of dropping the whole context. Call it after the new world

@@ -8,6 +8,14 @@
 
 const KEY = 'house3d.quality';
 const OLD_GPU = /Adreno \(TM\) [2-5]\d\d\b|Mali-(T|G5[12]\b|G7[12]\b)|PowerVR/i;
+// Software rasterisers and virtual/remote GPUs: no hardware acceleration for WebGL, so the full
+// path would crawl. Detect them by the unmasked renderer string and force the low preset.
+const SOFTWARE_GPU = /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render|ANGLE.*\bWARP\b|\bWARP\b|Parallels|VMware|VirtualBox|virgl/i;
+
+/** True for a software/emulated/remote-desktop GPU renderer string. */
+export function isSoftwareGpu(name) {
+  return SOFTWARE_GPU.test(String(name || ''));
+}
 
 function gpuName() {
   try {
@@ -35,10 +43,12 @@ function decide() {
   const q = new URLSearchParams(location.search).get('quality');
   if (q === 'low' || q === 'high' || q === 'auto') pinQuality(q === 'auto' ? null : q);
   const gpu = gpuName();
+  // No hardware acceleration: always the low path, even if this device was pinned to high.
+  if (isSoftwareGpu(gpu)) return { low: true, source: 'software', software: true, gpu };
   const pinned = pinnedQuality();
-  if (pinned) return { low: pinned === 'low', source: 'pinned', gpu };
+  if (pinned) return { low: pinned === 'low', source: 'pinned', software: false, gpu };
   const lowMemory = Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2;
-  return { low: OLD_GPU.test(gpu) || lowMemory, source: 'auto', gpu };
+  return { low: OLD_GPU.test(gpu) || lowMemory, source: 'auto', software: false, gpu };
 }
 
 export const QUALITY = decide();
