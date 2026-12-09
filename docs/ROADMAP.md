@@ -84,14 +84,14 @@ Exit: with an AC on the page reaches idle; `world.debugState()` (new) exposes `r
 
 | ID | Item | Status | Evidence | Effort |
 |---|---|---|---|---|
-| M3.1 | Plan format v2: write `{format: 1, plan, saved, by}` in `house3d-data`, `migrate()` on load; unknown enum values become warnings + fallback type so the editor can always save a repair | ◻ | `demo.json` has `"version": 1`, nothing reads it; one unknown `type` makes the dashboard fatal *and* blocks saving | 1.5 d |
+| M3.1 | Plan format v2: write `house3d_format: 1` beside `house3d_plan`, `migrate()` on load; unknown enum values become warnings + fallback type so the editor can always save a repair | ✅ | [`ha.js`](../web/src/ha.js) `PLAN_FORMAT`, [`config.js`](../web/src/config.js) `migrate()`/`normalize()` warnings; unknown light/AC/opening/floor/wall fall back, rect/room errors still throw | 1.5 d |
 | M3.2 | **Language** — foundation ✅: `i18n.js`, auto-translation in `h()`, zh catalog for viewer/editor/scan, localised durations, `?lang=`/`hass.language`/browser resolution, CJK font stack | ✅ | [`i18n.js`](../web/src/i18n.js), [`dom.js`](../web/src/ui/dom.js) | — |
-| M3.3 | Language completion: remaining `textContent` strings (scan job status, editor validation messages, Tuya login details); editor deep tooltips; a "missing key" report in dev; pseudo-locale smoke test | ▶ | grep `textContent =` in `panel.js`/`editor.js`/`scan.js` | 1.5 d |
-| M3.4 | Live language switch without a reload (today `tr()` runs at render time): either re-render on `hass.language` change or show "reload to apply" explicitly | ◻ | [`i18n.js`](../web/src/i18n.js) has no change event | 0.5 d |
-| M3.5 | Guard against translating user data: document the rule; optionally mark `h()` children as data (`{data: true}`) for plan/entity names that could collide with a UI key | ◻ | auto-translation applies to every literal | 0.5 d |
-| M3.6 | Units at the boundary: convert climate `current_temperature`/`temperature`/targets with the entity unit; keep the plan in °C | ◻ 🔀 | [`ha.js`](../web/src/ha.js#L80-L83) passes raw values while sensors convert | 0.5 d |
-| M3.7 | A11y: real buttons/keyboard on editor rows, `role="dialog"` + focus trap for sheets, `role="status"` on status/toast, `prefers-reduced-motion` for walls/glow/presence/timer rings | ◻ 🔀 | rows are `role=button tabindex=0` with click only; the reduced-motion rule was scoped but motion is still authored | 1 d |
-| M3.8 | (Optional) follow `hass.themes.darkMode` / `--primary-color` for chrome; the 3D scene stays authored-dark | ◻ | UI is hard-coded dark | 0.5 d |
+| M3.3 | Language completion: remaining `textContent` strings (scan job status, editor validation messages, Tuya login details); editor deep tooltips; a "missing key" report in dev; pseudo-locale smoke test | ✅ | [`i18n.js`](../web/src/i18n.js) + dynamic `t()`/`tf()` in panel/editor/scan/connections; headless DOM has no English chrome left (only user data/entity ids) | 1.5 d |
+| M3.4 | Live language switch without a reload (today `tr()` runs at render time): either re-render on `hass.language` change or show "reload to apply" explicitly | ▶ partial | [`i18n.js`](../web/src/i18n.js) `onLangChange` + [`panel-entry.js`](../web/src/panel-entry.js) one-tap bar; a full re-render of the panel plus an open editor is not safe mid-edit | 0.5 d |
+| M3.5 | Guard against translating user data: document the rule; optionally mark `h()` children as data (`{data: true}`) for plan/entity names that could collide with a UI key | ✅ | [`dom.js`](../web/src/ui/dom.js) `{ i18n: false }`; applied to panel tiles/rooms/scenes/sheets/groups and editor rows/headings; [`PANEL.zh-CN.md`](PANEL.zh-CN.md) | 0.5 d |
+| M3.6 | Units at the boundary: convert climate `current_temperature`/`temperature`/targets with the entity unit; keep the plan in °C | ✅ 🔀 | [`ha.js`](../web/src/ha.js) `climateUnit`/`toCelsius`/`fromCelsius`; read and `set_temperature` both converted | 0.5 d |
+| M3.7 | A11y: real buttons/keyboard on editor rows, `role="dialog"` + focus trap for sheets, `role="status"` on status/toast, `prefers-reduced-motion` for walls/glow/presence/timer rings | ✅ partial 🔀 | rows answer Enter/Space; sheets/confirm are dialogs with focus in/out and Escape; status/toast/offline are aria-live; CSS motion off and the 3D intro skipped, the WebGL camera wall-sink remains in `three/` | 1 d |
+| M3.8 | (Optional) follow `hass.themes.darkMode` / `--primary-color` for chrome; the 3D scene stays authored-dark | ◻ skipped | The chrome is authored-dark over a dark stage; a light variant is a broad CSS pass, not low-risk. Decision 16 below | 0.5 d |
 
 Exit: unknown plan field opens, warns and is saveable; switching HA to `zh-Hans` translates the whole
 UI; `?lang=zh` works in the demo; no English left in the viewer/editor chrome; screen-reader pass on
@@ -236,28 +236,28 @@ overruled with one line.
    A legacy plan that relied on either will now fail validation (with the recovery page / editor
    message); the editor no longer offers cross-floor parts. This is the one change that can reject
    an existing plan, hence the note.
-10. **Overlay teardown rides on a returned `dispose()`**, not `options.onDispose`: `bootEditor` and
+11. **Overlay teardown rides on a returned `dispose()`**, not `options.onDispose`: `bootEditor` and
     `bootScan` return the function and `panel-entry.js` stores it per overlay, so the router owns the
     lifecycle and there is only one place that can forget to call it. Teardown happens *before* the
     overlay leaves the DOM, and a disconnect while the module is still loading disposes the late
     arrival instead of leaking it. Unsaved editor work is still written to the local draft on a
     disconnect (same behaviour as closing).
-11. **Closing the scan page aborts an upload in progress** rather than finishing it in the
+12. **Closing the scan page aborts an upload in progress** rather than finishing it in the
     background: a half-uploaded room would queue a job the user never confirmed. Files already
     uploaded stay in the media folder (the worker ignores orphan photos); nothing is queued.
-12. **Card sizing is CSS-only** (`min-height` fallback) instead of a JS "is the parent sized?"
+13. **Card sizing is CSS-only** (`min-height` fallback) instead of a JS "is the parent sized?"
     probe: no measurement, no resize observer, no layout thrash, and a panel view is decided by the
     browser (a definite parent height makes `height:100%` win). The fallback is capped at `70vh`
     so it can never be taller than the panel area it would sit in.
-13. **`plan-edit.js` stays although nothing imports it now.** It is pure, validated and tested
+14. **`plan-edit.js` stays although nothing imports it now.** It is pure, validated and tested
     logic, and the scan page is meant to propose plan edits through it; deleting it would throw away
     the only safe writer for that path. It carries a one-line comment saying why it is kept; if the
     scan proposal never lands, it is one file to delete.
-14. **The AI toast variant went with the badge.** `panel.toast(text, ai)` and its purple styling
+15. **The AI toast variant went with the badge.** `panel.toast(text, ai)` and its purple styling
     were only reachable from the removed agent's `onAction`, so keeping the second parameter would
     have left a fake "AI did this" channel with no producer. `toast(text)` is unchanged for every
     live caller.
-15. **The TV doc follows the code where comments disagree**: a KAJPLATS gets a minimum fade of
+16. **The TV doc follows the code where comments disagree**: a KAJPLATS gets a minimum fade of
     `KAJ_FADE = 0.25 s`, while the automations' descriptions and the TV sheet's note say 0.4 s. The
     doc states 0.25 s and points at the guarded step script; changing the constant is a product
     decision, not something to hide in prose. The tool stays the source of truth and the README keeps
@@ -265,26 +265,61 @@ overruled with one line.
 
 ### Continued (M5.6 run)
 
-16. **The worker heartbeat is a throttled dashboard write, at most one a minute**, not one per poll.
+17. **The worker heartbeat is a throttled dashboard write, at most one a minute**, not one per poll.
     The page only warns after three minutes and the poll is every 20 s, so a write every poll would
     put the jobs dashboard in Home Assistant's `.storage` (SD-card wear on the usual HA box) and
     reload every open dashboard for no visible gain. The write is best effort and
     read-modify-write: a save that fails never stops a scan, and `views`, `jobs` and any other key
     of the dashboard config survive. No new dashboard is created — the heartbeat rides in the
     existing `house3d-scans` config.
-17. **The heartbeat timestamp is local time without an offset**, exactly like the `created` /
+18. **The heartbeat timestamp is local time without an offset**, exactly like the `created` /
     `started` / `finished` values the worker already writes and the page already parses. The worker
     PC and the tablet are in the same house, so this is consistent; if a worker ever runs in another
     timezone the relative hint is off by the difference, and the fix belongs with the other job.
-18. **`重试` is offered for `error` jobs only, not for a long-`queued` one.** Re-queueing a queued job
+19. **`重试` is offered for `error` jobs only, not for a long-`queued` one.** Re-queueing a queued job
     changes nothing the worker acts on: a job stays `queued` only because no worker is polling, and
     the heartbeat warning already says exactly that. An `error` job has a failed run to clear, so the
     button clears `error`/`started`/`worker` and a stale `finished` from an earlier success (which
     would contradict `queued`), bumps `retries`, and keeps the rest of the job untouched.
-19. **Status words are dictionary keys under their raw values** (`queued`, `processing`, `done`,
+20. **Status words are dictionary keys under their raw values** (`queued`, `processing`, `done`,
     `error`), so `tr(j.status)` is the whole mapping and a status the page has never seen still
     shows its raw word instead of disappearing.
 
+### M3 run
+
+21. **Plan format metadata is a sibling, not an envelope**: `house3d_format: 1` sits beside
+    `house3d_plan` / `house3d_plan_prev`, so every older reader (and `tools/tv_setup.py`, which
+    copies the config dict) keeps working unchanged. `migrate(plan, format)` is a pass-through
+    switch today; a future format adds a case there. An unknown newer format still opens: the
+    unknown enum values fall back with a warning instead of failing the dashboard and the save.
+22. **Warnings, not a hard stop**: an unknown light/AC/opening/floor/wall value is drawn with the
+    closest safe value and reported in the editor's status line (and its phone issue bar) and as a
+    boot toast. The editor keeps the original enum in its copy of the plan, so saving does not
+    silently rewrite it to the fallback. Only structurally undrawable plans (bad/missing rect,
+    unknown room reference, empty rect, dup ids) still throw.
+23. **Units**: the plan, the UI and the engine stay °C. A °F (or K) install is converted at the
+    Home Assistant boundary on read and on `set_temperature`; climate min/max imported by the
+    editor's device picker are converted too. The panel still labels the value °C even on a °F
+    install, because the plan is °C — showing °F there would need a per-user display preference,
+    which this milestone does not add.
+24. **Live language switch is a reload bar, not a re-render** (M3.4 partial): every string is
+    placed with `tr()` when its element is built, and an open editor holds dozens of closures and
+    in-flight gestures. Re-creating the panel and editor mid-edit risked losing focus/drafts, so a
+    fixed `语言已更改 · 点击应用` bar (above the panel and any overlay) reloads on one tap. The old
+    language is never silently kept: the bar is shown on every real `hass.language` change.
+25. **User data opt-out**: `h(..., { i18n: false }, name)` skips dictionary lookup for that
+    element's text and spoken attributes. It is used for plan/room/device/scene names in panel
+    tiles, room/scene buttons, sheet titles, group names, editor rows and headings. Built-in
+    default floor names are the one exception: `floorText()` translates only the fixed defaults
+    (`Ground floor`…), never a name the user typed.
+26. **Accessibility is scoped, not a rewrite**: rows became keyboard-operable in place, sheets and
+    confirmations got dialog semantics and focus in/out, status/toast became live regions. No
+    focus trap was added (Escape and the close button are the way out), and reduced motion skips
+    the authored 3D intro and CSS animation; the WebGL camera wall-sink lives in `three/`, which is
+    edited in the main worktree, so that one motion path is left for that branch.
+27. **M3.8 skipped on purpose**: a light chrome over the authored-dark 3D stage needs a full CSS
+    palette pass and a contrast review, not a one-line `darkMode` switch. It is not low-risk while
+    `three/` is being edited elsewhere; the dark UI remains the only themed surface this release.
 ## Definition of done (personal product line)
 
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;

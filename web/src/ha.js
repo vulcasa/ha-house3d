@@ -68,20 +68,40 @@ export function lightReading(s) {
   return light;
 }
 
+// house3d: the plan is always °C. Home Assistant reports and expects the unit of the install
+// (a US one is °F), so every climate value crosses that boundary through these helpers.
+const asF = (u) => /(?:°)?\s*F\b|fahrenheit/i.test(String(u || ''));
+const asK = (u) => /(?:°)?\s*K\b|kelvin/i.test(String(u || ''));
+const toCelsius = (v, unit) => (asF(unit) ? (v - 32) * 5 / 9 : asK(unit) ? v - 273.15 : v);
+const fromCelsius = (v, unit) => (asF(unit) ? v * 9 / 5 + 32 : asK(unit) ? v + 273.15 : v);
+const round1 = (v) => Math.round(v * 10) / 10;
+/** The temperature unit of a climate entity: its own, else the install's, else °C. */
+export function climateUnit(entity, stateObj = null) {
+  const hass = getHass();
+  const unit = stateObj?.attributes?.temperature_unit
+    || stateObj?.attributes?.unit_of_measurement
+    || hass?.config?.unit_system?.temperature
+    || hass?.states?.[entity]?.attributes?.temperature_unit
+    || '°C';
+  return String(unit);
+}
+const climateValue = (v, unit) => (Number.isFinite(v) ? round1(toCelsius(v, unit)) : v);
+
 /** HA climate state -> { ac patch, features }. */
 export function acReading(s) {
   if (offline(s)) return null;
   const a = s.attributes || {};
+  const unit = climateUnit(s.entity_id, s);
   const modes = modeTable(a.hvac_modes);
   const ac = { on: s.state !== 'off' };
   ac.idle = s.state !== 'off' && (a.hvac_action === 'idle' || a.hvac_action === 'off');
   const mode = Object.entries(modes).find(([, n]) => n === s.state)?.[0];
   if (mode) ac.mode = mode;
-  if (Number.isFinite(a.temperature)) ac.target = a.temperature;
+  if (Number.isFinite(a.temperature)) ac.target = climateValue(a.temperature, unit);
   else if (Number.isFinite(a.target_temp_low) && Number.isFinite(a.target_temp_high)) {
-    ac.target = Math.round((a.target_temp_low + a.target_temp_high) / 2);
+    ac.target = climateValue((a.target_temp_low + a.target_temp_high) / 2, unit);
   }
-  if (Number.isFinite(a.current_temperature)) ac.roomTemp = a.current_temperature;
+  if (Number.isFinite(a.current_temperature)) ac.roomTemp = climateValue(a.current_temperature, unit);
   const fans = fanTable(a.fan_modes);
   const fan = Object.entries(fans).find(([, n]) => n === a.fan_mode)?.[0];
   if (fan) ac.fan = fan;
@@ -178,7 +198,11 @@ export function callsFor(entity, patch, current, stateObj, states = null) {
     const name = modes[mode] || Object.values(modes)[0];
     if (name) out.push(call('set_hvac_mode', { hvac_mode: name }));
   }
-  if (Number.isFinite(patch.target)) out.push(call('set_temperature', { temperature: patch.target }));
+  if (Number.isFinite(patch.target)) {
+    // The plan's °C target -> the unit Home Assistant expects for this entity.
+    const unit = climateUnit(entity, stateObj);
+    out.push(call('set_temperature', { temperature: round1(fromCelsius(patch.target, unit)) }));
+  }
   if (patch.fan && fans[patch.fan]) out.push(call('set_fan_mode', { fan_mode: fans[patch.fan] }));
   if (patch.swing) out.push(call('set_swing_mode', { swing_mode: patch.swing === 'off' ? 'off' : 'on' }));
   for (const preset of ['sleep', 'eco']) {
@@ -375,7 +399,9 @@ export function listDevices() {
     } else if (domain === 'media_player') {
       out.push({ ...d, kind: 'light', capabilities: [], detail: `media player · ${a.device_class || 'on/off'}` });
     } else if (domain === 'climate') {
-      out.push({ ...d, kind: 'ac', min: a.min_temp, max: a.max_temp, detail: `climate · ${(a.hvac_modes || []).join(', ')}` });
+      const unit = climateUnit(eid, s);
+      out.push({ ...d, kind: 'ac', min: Math.round(climateValue(a.min_temp, unit)), max: Math.round(climateValue(a.max_temp, unit)),
+        detail: `climate · ${(a.hvac_modes || []).join(', ')}` });
     } else if (domain === 'sensor' && (a.device_class === 'temperature' || ['°C', '°F'].includes(a.unit_of_measurement))) {
       out.push({ ...d, kind: 'sensor', detail: 'temperature sensor' });
     }
@@ -389,6 +415,11 @@ export function listDevices() {
 // sidebar ("house3d-data"): shared by every user and device, kept in HA's backups, and only
 // an admin can change it. The previous version is kept beside it.
 const STORE = 'house3d-data';
+
+// house3d: the format of the stored plan document. It sits beside house3d_plan (never inside it),
+// so an older build that only knows house3d_plan keeps reading the plan unchanged. A newer app
+// bumps this and adds a case to config.js#migrate.
+export const PLAN_FORMAT = 1;
 
 /** Stable JSON (object keys sorted, array order kept) for comparing a plan with the stored one. */
 export function canon(value) {
@@ -422,19 +453,24 @@ async function readPlanStore() {
 /** The stored plan, distinguishing "nothing saved yet" from "could not read it". */
 export async function loadPlanOutcome() {
   const hass = getHass();
-  if (!hass?.callWS) return { plan: null, error: null };
+  if (!hass?.callWS) return { plan: null, format: 0, error: null };
   let error = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const cfg = await hass.callWS({ type: 'lovelace/config', url_path: STORE });
-      return { plan: cfg?.house3d_plan || null, error: null };
+      const plan = cfg?.house3d_plan || null;
+      // Unversioned stores are the first format; the plan's own "version" is the fallback for a
+      // file saved by a build that predates house3d_format.
+      const format = Number.isFinite(cfg?.house3d_format) ? cfg.house3d_format
+        : Number.isFinite(plan?.version) ? plan.version : 0;
+      return { plan, format, error: null };
     } catch (e) {
       error = e;
-      if (e?.code === 'config_not_found') return { plan: null, error: null }; // first install
+      if (e?.code === 'config_not_found') return { plan: null, format: 0, error: null }; // first install
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 300));
     }
   }
-  return { plan: null, error };
+  return { plan: null, format: 0, error };
 }
 
 export async function loadStoredPlan() {
@@ -459,11 +495,14 @@ export async function saveStoredPlan(plan, { base = null } = {}) {
   const cfg = await readPlanStore();
   const current = cfg?.house3d_plan || null;
   // Compare and swap: refuse to overwrite a plan that changed since this editor loaded it.
-  if (base != null && canon(current) !== canon(base)) {
+  // The editor passes the canonical string it started from (so a draft can compare it too);
+  // a raw plan object is accepted as well.
+  if (base != null && canon(current) !== (typeof base === 'string' ? base : canon(base))) {
     throw new PlanConflictError('The plan changed elsewhere', current);
   }
   await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
-    views: [], house3d_plan: plan, house3d_plan_prev: current, saved: new Date().toISOString(), by: hass.user?.name || null,
+    views: [], house3d_format: PLAN_FORMAT, house3d_plan: plan, house3d_plan_prev: current,
+    saved: new Date().toISOString(), by: hass.user?.name || null,
   } });
   return { saved: new Date().toISOString(), by: hass.user?.name || null };
 }
@@ -477,7 +516,7 @@ export async function restorePreviousPlan() {
   if (!cfg?.house3d_plan_prev) throw new Error('No previous plan is stored');
   const now = new Date().toISOString();
   await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
-    views: [], house3d_plan: cfg.house3d_plan_prev, house3d_plan_prev: cfg.house3d_plan,
+    views: [], house3d_format: PLAN_FORMAT, house3d_plan: cfg.house3d_plan_prev, house3d_plan_prev: cfg.house3d_plan,
     saved: now, by: hass.user?.name || null, restored_at: now,
   } });
   return cfg.house3d_plan_prev;

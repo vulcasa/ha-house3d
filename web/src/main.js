@@ -1,4 +1,5 @@
-import { loadRawConfig, normalize, isLinked } from './config.js';
+import { loadRawConfig, normalize, isLinked, warningText } from './config.js';
+import { tr, t as tf } from './i18n.js';
 import { createStore } from './store.js';
 import { createWorld } from './three/world.js';
 import { createPanel } from './ui/panel.js';
@@ -15,6 +16,9 @@ import { initWake } from './wake.js';
 import { watchTimers } from './timers.js';
 
 const STAGE_INSETS = [62, 50]; // header above, panel overlap below
+// house3d: respect the system's reduced-motion setting for the authored intro (the WebGL camera
+// wall-sink lives in three/, edited elsewhere; the intro is the part this entry point can skip).
+const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
 
 const app = document.getElementById('app');
 if (isPhone) document.documentElement.classList.add('ios');
@@ -79,9 +83,9 @@ async function boot() {
     config = normalize(structuredClone(await loadRawConfig()));
   } catch (error) {
     fatal('Could not open this home', error, [
-      { label: '恢复上一版', run: restoreAndReload },
-      { label: '以演示户型打开', run: async () => { location.search = '?plan=demo'; } },
-      { label: '重新载入', run: async () => location.reload() },
+      { label: 'Restore previous', run: restoreAndReload },
+      { label: 'Open the demo home', run: async () => { location.search = '?plan=demo'; } },
+      { label: 'Reload', run: async () => location.reload() },
     ]);
     return;
   }
@@ -144,14 +148,15 @@ async function boot() {
           if (cfg.dumb) {
             const src = cfg.poweredBy && store.lightCfg.get(cfg.poweredBy);
             if (src) world.highlight(src.id);
-            panel.toast(src ? `${cfg.name} is powered by ${src.name}${isLinked(src) ? '' : ' (a plain switch)'}`
-              : `${cfg.name}: no switch or outlet set for it yet (editor → Powered by)`);
+            panel.toast(src ? tf('{name} is powered by {source}{plain}', {
+              name: cfg.name, source: src.name, plain: isLinked(src) ? '' : tr(' (a plain switch)'),
+            }) : tf('{name}: no switch or outlet set for it yet (editor → Powered by)', { name: cfg.name }));
             return;
           }
           if (cfg.plate && !isLinked(cfg)) {
             world.highlight(cfg.id, 2);
             const powers = config.lights.filter((l) => l.poweredBy === cfg.id).map((l) => l.name);
-            panel.toast(`${cfg.name} is a plain switch${powers.length ? ` for ${powers.join(', ')}` : ''}`);
+            panel.toast(tf('{name} is a plain switch{powers}', { name: cfg.name, powers: powers.length ? tf(' for {names}', { names: powers.join(', ') }) : '' }));
             for (const l of config.lights) if (l.poweredBy === cfg.id) world.highlight(l.id, 2);
             return;
           }
@@ -171,6 +176,13 @@ async function boot() {
   }
 
   panel.attach(world);
+  // house3d: a plan from a newer version still opens; say what was not drawn exactly instead of
+  // leaving the user to wonder. The editor repeats it in its status line.
+  if (config.warnings?.length) {
+    const more = config.warnings.length > 1 ? ` (+${config.warnings.length - 1})` : '';
+    panel.toast(`⚠ ${warningText(config.warnings[0])}${more}`);
+    console.warn('[house3d] plan warnings', config.warnings);
+  }
   initKiosk(); // this device's full-screen choice
 
   // house3d: people seen by presence sensors
@@ -234,7 +246,7 @@ async function boot() {
     const next = phoneLayout(innerWidth, innerHeight, fold, layoutPin());
     const wide = innerWidth >= 600;
     // Opening a Duo replays the sweep the panel plays when it appears.
-    if (layout && wide && !wasWide) world.intro();
+    if (layout && wide && !wasWide && !reduceMotion) world.intro();
     wasWide = wide;
     if (sameLayout(layout, next)) return;
     const moved = layout && layout.kind !== next.kind;
@@ -265,7 +277,7 @@ async function boot() {
   applyInsets();
   new ResizeObserver(() => (isPhone ? applyInsets() : world.resize())).observe(panel.canvas);
 
-  const show = () => { world.setRunning(true); world.intro(); };
+  const show = () => { world.setRunning(true); if (!reduceMotion) world.intro(); };
   const hide = () => { world.setRunning(false); };
   incoming.shown = show;
   incoming.hidden = () => { hide(); panel.closeSheet(); if (panel.room !== 'all') panel.selectRoom('all'); };

@@ -14,7 +14,7 @@
 // module resource: `/local/house3d/panel.js?v=<build>`.
 
 import css from './style.css?inline';
-import { setLang, currentLang } from './i18n.js';
+import { setLang, currentLang, onLangChange, tr } from './i18n.js';
 
 function injectStyles() {
   if (document.getElementById('house3d-style')) return;
@@ -34,6 +34,8 @@ class House3DPanel extends HTMLElement {
   #dispose = null;
   #config = null;
   #route = null;
+  #langBar = null;
+  #langOff = null;
 
   set hass(hass) {
     this.#hass = hass || null;
@@ -72,6 +74,10 @@ class House3DPanel extends HTMLElement {
     // page that framed the module without Home Assistant working (they get the demo plan).
     this.#mountTimer = setTimeout(() => this.#mount(), 1500);
     if (this.#hass) this.#mount();
+    // house3d: a language change re-renders nothing by itself (every string was placed with tr()
+    // when it was built). Offer one tap instead of silently keeping the old language; a full
+    // re-render of the panel and an open editor is not safe mid-edit.
+    this.#langOff = onLangChange(() => this.#showLangBar());
   }
 
   #mount() {
@@ -86,6 +92,24 @@ class House3DPanel extends HTMLElement {
 
   disconnectedCallback() {
     this.#close();
+    this.#langOff?.();
+    this.#langOff = null;
+    this.#langBar?.remove();
+    this.#langBar = null;
+  }
+
+  /** house3d: "Language changed · tap to apply" above the panel and any open overlay. */
+  #showLangBar() {
+    if (!this.isConnected || !this.#mounted) return; // the first mount still renders in the new language
+    const text = tr('Language changed · tap to apply');
+    if (this.#langBar) { this.#langBar.textContent = text; return; }
+    const bar = document.createElement('button');
+    bar.type = 'button';
+    bar.className = 'house3d-lang-bar';
+    bar.textContent = text;
+    bar.addEventListener('click', () => location.reload());
+    document.body.appendChild(bar);
+    this.#langBar = bar;
   }
 
   async #open(kind, options) {

@@ -1,4 +1,5 @@
-import { loadPlanOutcome, getHass } from './ha.js';
+import { loadPlanOutcome, getHass, PLAN_FORMAT } from './ha.js';
+import { tr, t } from './i18n.js';
 
 // Loads and normalises a floor plan ("home.json"). Everything the 3D scene and the UI
 // know about the apartment comes from this one document, so swapping the file swaps the home.
@@ -117,6 +118,35 @@ export function levelsOf(raw) {
   return list.length ? list : [{ id: 'main', name: 'Ground floor' }];
 }
 
+// house3d: bring a stored plan from an older (or newer) format up to the shape this build reads.
+// The switch is deliberately a pass-through today: format 1 is the first versioned format, and an
+// unversioned plan already has its shape. A future format adds a case here instead of changing
+// every reader; an unknown newer format is passed through so normalize() can warn about what it
+// cannot draw instead of refusing to open the plan.
+export function migrate(plan, format) {
+  if (!plan || typeof plan !== 'object') return plan;
+  switch (Number(format) || 0) {
+    case 0: // before house3d_format existed: same shape as 1
+    case PLAN_FORMAT:
+      return plan;
+    default:
+      return plan;
+  }
+}
+
+/** The human text of one warning collected by normalize() (in the current language). */
+const WARNING_TEXT = {
+  unknownLightType: 'Light "{name}" has an unknown type "{type}"; drawing it as a ceiling light.',
+  unknownAcType: 'Air conditioner "{name}" has an unknown type "{type}"; drawing it as a wall unit.',
+  unknownFloorKind: 'Room "{name}" has an unknown floor "{floor}"; using oak.',
+  unknownOpeningType: 'Opening {n} has an unknown type "{type}"; drawing it as a door.',
+  unknownAcWall: 'Air conditioner "{name}" has an unknown wall "{wall}"; putting it on the north wall.',
+};
+export function warningText(warning) {
+  const key = WARNING_TEXT[warning?.code];
+  return key ? t(key, warning) : '';
+}
+
 // The plan exactly as written on disk (the editor works on this form).
 export async function loadRawConfig() {
   const boot = window.__HOUSE_BOOT__;
@@ -125,19 +155,20 @@ export async function loadRawConfig() {
   if (!new URLSearchParams(location.search).get('plan')) {
     // Only an empty store falls back to the demo plan. A store we could not read (HA restarting,
     // a rejected request) must not silently show a house the user does not live in.
-    const { plan: stored, error } = await loadPlanOutcome();
-    if (stored) return stored;
+    const { plan: stored, format, error } = await loadPlanOutcome();
+    if (stored) return migrate(stored, format);
     if (error && getHass()) {
-      throw new ConfigError(`Could not read the plan from Home Assistant: ${error.message || error.code || error}`);
+      throw new ConfigError(t('Could not read the plan from Home Assistant: {error}', { error: error.message || error.code || error }));
     }
   }
   const plan = (boot?.plan !== 'custom' && boot?.plan) || new URLSearchParams(location.search).get('plan') || 'demo';
   const res = await fetch(`./plans/${plan}.json`, { cache: 'no-cache' }); // HA serves /local with a 31-day cache
-  if (!res.ok) throw new ConfigError(`Plan "${plan}" not found (HTTP ${res.status})`);
+  if (!res.ok) throw new ConfigError(t('Plan "{plan}" not found (HTTP {status})', { plan, status: res.status }));
   try {
-    return await res.json();
+    const raw = await res.json();
+    return migrate(raw, raw.version ?? 0);
   } catch (e) {
-    throw new ConfigError(`Plan "${plan}" is not valid JSON: ${e.message}`);
+    throw new ConfigError(t('Plan "{plan}" is not valid JSON: {error}', { plan, error: e.message }));
   }
 }
 
@@ -152,13 +183,20 @@ function need(cond, msg) {
 const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 
 export function normalize(raw) {
-  need(raw && typeof raw === 'object', 'Plan must be a JSON object');
-  need(Array.isArray(raw.rooms) && raw.rooms.length > 0, 'Plan needs at least one room in "rooms"');
+  need(raw && typeof raw === 'object', t('Plan must be a JSON object'));
+  need(Array.isArray(raw.rooms) && raw.rooms.length > 0, t('Plan needs at least one room in "rooms"'));
+
+  // house3d: a plan written by a newer version may name an enum this build does not know. That is
+  // not a reason to refuse it: fall back to the closest safe value and collect a warning, so the
+  // editor can open, show what it cannot draw exactly, and save a repair. Structural problems
+  // (a missing rect, an unknown room) still throw: those cannot be drawn at all.
+  const warnings = [];
+  const warn = (code, vars) => warnings.push({ code, ...vars });
 
   const ids = new Set();
   const unique = (id, what) => {
-    need(typeof id === 'string' && id, `${what} is missing an "id"`);
-    need(!ids.has(id), `Duplicate id "${id}"`);
+    need(typeof id === 'string' && id, t('{what} is missing an "id"', { what: tr(what) }));
+    need(!ids.has(id), t('Duplicate id "{id}"', { id }));
     ids.add(id);
   };
 
@@ -166,7 +204,7 @@ export function normalize(raw) {
   const levelIds = new Set();
   let elevation = 0;
   const levels = levelsOf(raw).map((l) => {
-    need(!levelIds.has(l.id), `Duplicate floor id "${l.id}"`);
+    need(!levelIds.has(l.id), t('Duplicate floor id "{id}"', { id: l.id }));
     levelIds.add(l.id);
     const H = Number.isFinite(l.wallHeight) && l.wallHeight > 0 ? l.wallHeight : wallHeight;
     const level = { id: l.id, name: l.name || l.id, wallHeight: H, elevation };
@@ -176,7 +214,7 @@ export function normalize(raw) {
   const ground = levels[0].id;
   const levelOf = (item, what) => {
     if (item.level == null) return ground;
-    need(levelIds.has(item.level), `${what} is on unknown floor "${item.level}"`);
+    need(levelIds.has(item.level), t('{what} is on unknown floor "{level}"', { what, level: item.level }));
     return item.level;
   };
 
@@ -188,20 +226,24 @@ export function normalize(raw) {
   const rawRooms = raw.rooms.map((r) => {
     unique(r.id, 'A room');
     need(Array.isArray(r.rect) && r.rect.length === 4 && r.rect.every(Number.isFinite),
-      `Room "${r.id}" needs "rect": [x, z, width, depth]`);
+      t('Room "{id}" needs "rect": [x, z, width, depth]', { id: r.id }));
     const [x, z, w, d] = r.rect;
-    need(w > 0 && d > 0, `Room "${r.id}" has an empty rect`);
+    need(w > 0 && d > 0, t('Room "{id}" has an empty rect', { id: r.id }));
+    const floor = FLOOR_KINDS.includes(r.floor) ? r.floor : 'oak';
+    if (r.floor != null && !FLOOR_KINDS.includes(r.floor)) {
+      warn('unknownFloorKind', { name: r.name || r.id, floor: String(r.floor) });
+    }
     return { id: r.id, partOf: r.partOf || null, name: r.name || r.id, x, z, w, d,
-      floor: r.floor || 'oak', level: levelOf(r, `Room "${r.id}"`), hidden: r.hidden === true, active: r.active !== false,
+      floor, level: levelOf(r, t('Room "{id}"', { id: r.id })), hidden: r.hidden === true, active: r.active !== false,
       showHuman: r.showHuman !== false };
   });
   const mains = new Map(rawRooms.filter((r) => !r.partOf).map((r) => [r.id, r]));
   for (const r of rawRooms) {
     const main = r.partOf ? mains.get(r.partOf) : r;
-    need(main, `Room "${r.id}" is part of unknown room "${r.partOf}"`);
+    need(main, t('Room "{id}" is part of unknown room "{room}"', { id: r.id, room: r.partOf }));
     // A part is another rectangle of the same floor; adopting the main room's floor silently would
     // delete the part from its own floor without a word.
-    need(!r.partOf || main.level === r.level, `Room "${r.id}" is part of "${r.partOf}", which is on another floor`);
+    need(!r.partOf || main.level === r.level, t('Room "{id}" is part of "{main}", which is on another floor', { id: r.id, main: r.partOf }));
     roomParts.push({ id: main.id, part: r.id, name: main.name, x: r.x, z: r.z, w: r.w, d: r.d,
       floor: r.partOf ? main.floor : r.floor, level: main.level, active: main.active });
   }
@@ -219,31 +261,40 @@ export function normalize(raw) {
   const roomLevel = new Map(rooms.map((r) => [r.id, r.level]));
 
   const openings = (raw.openings || []).map((o, i) => {
-    need(isPoint(o.from) && isPoint(o.to), `Opening #${i + 1} needs "from" and "to" points`);
-    need(o.from[0] === o.to[0] || o.from[1] === o.to[1], `Opening #${i + 1} must be axis-aligned`);
-    return { type: o.type || 'door', from: o.from, to: o.to, sill: o.sill ?? 0.85, head: o.head ?? 2.1, level: levelOf(o, `Opening #${i + 1}`) };
+    need(isPoint(o.from) && isPoint(o.to), t('Opening #{n} needs "from" and "to" points', { n: i + 1 }));
+    need(o.from[0] === o.to[0] || o.from[1] === o.to[1], t('Opening #{n} must be axis-aligned', { n: i + 1 }));
+    const known = ['door', 'open', 'window'];
+    const type = known.includes(o.type) ? o.type : 'door';
+    if (o.type != null && !known.includes(o.type)) warn('unknownOpeningType', { n: i + 1, type: String(o.type) });
+    return { type, from: o.from, to: o.to, sill: o.sill ?? 0.85, head: o.head ?? 2.1, level: levelOf(o, t('Opening #{n}', { n: i + 1 })) };
   });
 
   const lights = (raw.lights || []).map((l0) => {
     const l = { ...l0, room: mainOf.get(l0.room) ?? l0.room };
     unique(l.id, 'A light');
-    need(roomIds.has(l.room), `Light "${l.id}" refers to unknown room "${l.room}"`);
-    need(LIGHT_TYPES.includes(l.type), `Light "${l.id}" has unknown type "${l.type}" (use ${LIGHT_TYPES.join(', ')})`);
-    need(isPoint(l.pos), `Light "${l.id}" needs "pos": [x, z]`);
+    need(roomIds.has(l.room), t('Light "{id}" refers to unknown room "{room}"', { id: l.id, room: l.room }));
+    need(isPoint(l.pos), t('Light "{id}" needs "pos": [x, z]', { id: l.id }));
+    // house3d: an unknown fixture type (a plan from a newer version) is drawn as a plain ceiling
+    // light; the editor keeps the original value in the plan, so saving it does not lose the type.
+    const type = LIGHT_TYPES.includes(l.type) ? l.type : 'ceiling';
+    if (!LIGHT_TYPES.includes(l.type)) {
+      warn('unknownLightType', { name: l.name || l.id, type: l.type == null ? '—' : String(l.type) });
+    }
+    const item = { ...l, type };
     return {
-      ...l,
-      name: l.name || l.id,
-      rot: l.rot || 0,
-      capabilities: l.capabilities || [], // plain smart plugs: on/off only
-      level: roomLevel.get(l.room),
-      ...house3dKind(l),
+      ...item,
+      name: item.name || item.id,
+      rot: item.rot || 0,
+      capabilities: item.capabilities || [], // plain smart plugs: on/off only
+      level: roomLevel.get(item.room),
+      ...house3dKind(item),
     };
   });
   // Dumb devices must name a real plate or lamp as their power source.
   const lightIds = new Set(lights.map((l) => l.id));
   for (const l of lights) {
-    need(!l.poweredBy || lightIds.has(l.poweredBy), `"${l.id}" is powered by unknown "${l.poweredBy}"`);
-    need(l.poweredBy !== l.id, `"${l.id}" cannot power itself`);
+    need(!l.poweredBy || lightIds.has(l.poweredBy), t('"{id}" is powered by unknown "{by}"', { id: l.id, by: l.poweredBy }));
+    need(l.poweredBy !== l.id, t('"{id}" cannot power itself', { id: l.id }));
   }
 
   // house3d: what a light entry really is (lamp, wall plate or dumb device), and where a plate sits.
@@ -274,10 +325,16 @@ export function normalize(raw) {
   const acs = (raw.acs || []).map((a0) => {
     const a = { ...a0, room: mainOf.get(a0.room) ?? a0.room };
     unique(a.id, 'An AC');
-    need(roomIds.has(a.room), `AC "${a.id}" refers to unknown room "${a.room}"`);
-    need(isPoint(a.pos), `AC "${a.id}" needs "pos": [x, z]`);
-    need(WALLS.includes(a.wall), `AC "${a.id}" needs "wall": one of ${WALLS.join(', ')}`);
-    return { ...a, name: a.name || a.id, type: a.type === 'thermostat' ? 'thermostat' : 'ac', y: a.y ?? (a.type === 'thermostat' ? 1.5 : 2.2),
+    need(roomIds.has(a.room), t('AC "{id}" refers to unknown room "{room}"', { id: a.id, room: a.room }));
+    need(isPoint(a.pos), t('AC "{id}" needs "pos": [x, z]', { id: a.id }));
+    // house3d: unknown type / wall from a newer plan fall back instead of blocking the save.
+    const type = a.type === 'thermostat' ? 'thermostat' : 'ac';
+    if (a.type != null && !['ac', 'thermostat'].includes(a.type)) {
+      warn('unknownAcType', { name: a.name || a.id, type: String(a.type) });
+    }
+    const wall = WALLS.includes(a.wall) ? a.wall : 'north';
+    if (!WALLS.includes(a.wall)) warn('unknownAcWall', { name: a.name || a.id, wall: a.wall == null ? '—' : String(a.wall) });
+    return { ...a, name: a.name || a.id, type, wall, y: a.y ?? (type === 'thermostat' ? 1.5 : 2.2),
       min: a.min ?? 16, max: a.max ?? 30, level: roomLevel.get(a.room) };
   });
 
@@ -287,7 +344,7 @@ export function normalize(raw) {
   });
 
   const furniture = (raw.furniture || []).map((f, i) => {
-    const level = levelOf(f, `Furniture #${i + 1}`);
+    const level = levelOf(f, t('Furniture #{n}', { n: i + 1 }));
     // Stairs climb to the floor above unless told otherwise.
     const H = levels.find((l) => l.id === level).wallHeight;
     return f.type === 'stairs' && f.height == null ? { ...f, level, height: H + SLAB } : { ...f, level };
@@ -322,5 +379,6 @@ export function normalize(raw) {
     acs,
     scenes,
     bounds: all,
+    warnings,
   };
 }

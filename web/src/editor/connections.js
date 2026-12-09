@@ -4,6 +4,7 @@
 import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { isNative, call, canCommand } from '../bridge.js';
+import { tr, t as tf } from '../i18n.js';
 
 // house3d: inside Home Assistant the only platform is the Home Assistant we are framed by.
 const inHA = () => canCommand();
@@ -67,7 +68,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
     const n = offered().filter(connected).length;
     return h(`button.row.tuya-row${active ? '.active' : ''}`, { onclick: select },
       icon('link', 15), h('span.row-name', 'Connections'),
-      h(`span.pill${n ? '.on' : ''}`, n ? `${n} connected` : 'Demo mode'));
+      h(`span.pill${n ? '.on' : ''}`, n ? tf('{n} connected', { n }) : 'Demo mode'));
   }
 
   /* ---------- overview ---------- */
@@ -79,12 +80,12 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
   function statusText(id) {
     const info = state.info[id] || {};
     if (id === 'homekit' && info.remote) {
-      return info.connected ? `${info.count} devices from ${info.from || 'your iPhone'}` : 'Set up on your iPhone';
+      return info.connected ? tf('{n} devices from {from}', { n: info.count, from: info.from || tr('your iPhone') }) : 'Set up on your iPhone';
     }
     if (!info.connected) return 'Not connected';
     const count = devicesOf(id).length;
     const name = id === 'homeassistant' ? info.name : id === 'hue' ? info.name : id === 'smartlife' ? info.account : '';
-    return [name, state.devices ? `${count} device${count === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ') || 'Connected';
+    return [name, state.devices ? tf('{n} devices', { n: count }) : null].filter(Boolean).join(' · ') || 'Connected';
   }
 
   function overview() {
@@ -113,7 +114,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
     const used = usedBy();
     const groups = ['light', 'ac', 'sensor'].map((kind) => [kind, list.filter((d) => d.kind === kind)]).filter(([, l]) => l.length);
     return h('div.devices-list', groups.map(([kind, items]) => [
-      h('h3', `${KIND_TITLES[kind]} · ${items.length}`),
+      h('h3', `${tr(KIND_TITLES[kind])} · ${items.length}`),
       items.map((d) => h('div.device',
         h(`span.dot${d.online ? '.on' : ''}`, { title: d.online ? 'Online' : 'Offline' }),
         h('div', h('b', d.name), h('span', [d.room, d.detail].filter(Boolean).join(' · ') || d.id)),
@@ -133,7 +134,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
     try {
       state.info = await call('service.disconnect', { service: id });
       state.devices = state.devices?.filter((d) => d.service !== id) ?? null;
-      toast(`${SERVICES[id].name} disconnected`);
+      toast(tf('{name} disconnected', { name: SERVICES[id].name }));
     } catch (e) { toast(e.message, true); }
     rerender();
   }
@@ -178,7 +179,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
       try {
         state.info = await call('homeassistant.connect', { url: ha.url, token: ha.token });
         ha.token = '';
-        toast(`Connected to ${state.info.homeassistant?.name || 'Home Assistant'}`);
+        toast(tf('Connected to {name}', { name: state.info.homeassistant?.name || 'Home Assistant' }));
         await load();
       } catch (e) { ha.error = e.message; }
       ha.busy = false;
@@ -190,7 +191,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
       section('On your network',
         state.scanning.homeassistant ? h('p.note.busy', icon('spinner', 13), 'Looking for Home Assistant…')
           : found.length ? found.map((s) => h('div.device',
-            h('span.dot.on'), h('div', h('b', s.name), h('span', [s.url, s.version && `version ${s.version}`].filter(Boolean).join(' · '))),
+            h('span.dot.on'), h('div', h('b', s.name), h('span', [s.url, s.version && tf('version {version}', { version: s.version })].filter(Boolean).join(' · '))),
             h('button.btn', { onclick: () => { ha.url = s.url; rerender(); } }, ha.url === s.url ? 'Selected' : 'Use')))
             : h('p.note', 'None found by itself. Type its address below.'),
         state.scanning.homeassistant ? null : h('button.btn.link', { onclick: () => scan('homeassistant') }, icon('radar', 13), 'Look again')),
@@ -227,7 +228,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
         if (r.waiting) { rerender(); return; }
         stopPairing();
         state.info = r;
-        toast(`Paired with ${state.info.hue?.name || 'the Hue Bridge'}`);
+        toast(tf('Paired with {name}', { name: state.info.hue?.name || tr('the Hue Bridge') }));
         await load();
       } catch (e) {
         if (state.pairing) state.pairing.error = e.message;
@@ -254,7 +255,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
       return [section('Pairing',
         h('div.press',
           h('div.press-button', h('span')),
-          h('div', h('b', 'Press the round button on the bridge'), h('span', state.pairing.error || `${state.pairing.name || state.pairing.host} · waiting ${left} s`))),
+          h('div', h('b', 'Press the round button on the bridge'), h('span', state.pairing.error || tf('{name} · waiting {n} s', { name: state.pairing.name || state.pairing.host, n: left })))),
         h('div.fields',
           state.pairing.error ? h('button.btn', { onclick: () => pairHue(state.pairing) }, 'Try again') : null,
           h('button.btn', { onclick: () => { stopPairing(); rerender(); } }, 'Cancel')),
@@ -288,7 +289,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
       if (!state.devices && !state.loading) setTimeout(() => load(), 0);
       const when = info.updated ? new Date(info.updated * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
       nodes.push(section('From your iPhone',
-        h('div.device', h('span.dot.on'), h('div', h('b', info.from || 'iPhone'), h('span', `${info.count} devices · sent ${when}`))),
+        h('div.device', h('span.dot.on'), h('div', h('b', info.from || 'iPhone'), h('span', tf('{n} devices · sent {when}', { n: info.count, when })))),
         h('div.fields', h('button.btn', { onclick: () => disconnect('homekit') }, 'Forget this list'))),
       deviceList('homekit'));
     }
@@ -313,7 +314,11 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
   /* ---------- linking a lamp or an AC ---------- */
 
   function optionLabel(d) {
-    return `${d.name}${d.room ? ` — ${d.room}` : ''}${d.online ? '' : ' (offline)'}`;
+    return tf('{name}{room}{offline}', {
+      name: d.name,
+      room: d.room ? tf(' — {room}', { room: d.room }) : '',
+      offline: d.online ? '' : tf(' ({state})', { state: tr('offline') }),
+    });
   }
 
   function picker(kind, current, include = () => true) {
@@ -331,7 +336,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
     }
     if (current && !found) {
       const [service, id] = current.split('|');
-      select.append(h('option', { value: current }, `${SERVICES[service]?.short || service}: ${id} (not found now)`));
+      select.append(h('option', { value: current }, tf('{service}: {id} (not found now)', { service: SERVICES[service]?.short || service, id })));
     }
     select.value = current;
     return select;
@@ -366,7 +371,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
       let note = null;
       if (device && kind === 'light' && device.capabilities) {
         item.capabilities = [...device.capabilities];
-        note = device.capabilities.length ? `Matched what it can do: ${device.capabilities.join(', ').replace('temp', 'white temperature').replace('color', 'colour')}` : 'Matched: an on/off switch';
+        note = device.capabilities.length ? tf('Matched what it can do: {caps}', { caps: device.capabilities.map((c) => tr(c === 'temp' ? 'white temperature' : c === 'color' ? 'colour' : c)).join(', ') }) : tr('Matched: an on/off switch');
       }
       if (device && kind === 'ac' && device.min != null) { item.min = Math.round(device.min); item.max = Math.round(device.max); }
       changed(note);
@@ -378,7 +383,7 @@ export function createConnections({ rerender, toast, usedBy, onOpen }) {
     const offline = device && !device.online;
     return section('Real device',
       h('label.field', h('span', 'Device'), select),
-      info ? h(`p.note${offline ? '.bad' : ''}`, offline ? `${info} · offline` : info) : null,
+      info ? h(`p.note${offline ? '.bad' : ''}`, offline ? tf('{info} · offline', { info }) : info) : null,
       item.tuya?.sceneSwitch ? h('p.note', 'On/off sends the linked Smart Life Tap-to-Run IR commands. Power state is estimated.') : null,
       device?.service === 'homekit' && state.info.homekit?.remote ? h('p.note', 'Switched from your iPhone; simulated on this Mac.') : null,
       Object.keys(state.errors).length ? h('p.note.bad', Object.entries(state.errors).map(([s, e]) => `${SERVICES[s]?.name || s}: ${e}`).join(' · ')) : null);
