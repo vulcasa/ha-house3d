@@ -121,7 +121,7 @@ the panel and editor.
 | M5.2 | Editor correctness: an undo step boundary at save; arrow-nudge moves the room's riders and openings like dragging does; `partOf` restricted to the same floor (today a part silently adopts the main room's floor); unique scene ids | ✅ | [`editor.js`](../web/src/editor/editor.js) `snapshot()` key never expires, the nudge path skips riders; `config.js` does not `unique(scene.id)` | 1 d |
 | M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ◻ | today: rectangles and cut only | 4 d |
 | M5.4 | Polygon rooms / angled walls — deferred; changes plan model, wall generation, opening parameterisation and hit-testing | ◻ | only if real plans demand it | 5 d |
-| M5.5 | TV setup as a documented recipe (or blueprint) for common TV/soundbar/backlight combinations; the Python CLI stays the source of truth | ◻ | good dry-run + ownership checks already | 1 d |
+| M5.5 | TV setup as a documented recipe (or blueprint) for common TV/soundbar/backlight combinations; the Python CLI stays the source of truth | ✅ | [`TV.md`](TV.md): prerequisites, dry-run/`--apply`/`--config`/`list`/`remove`, both screen-reading modes and `probe`, the four volume routes, the helpers/webhook/automations/script, per-lamp transitions (KAJPLATS/Tapo), security (`local_only`, git-ignored settings) and troubleshooting. Linked from the README's TV section; the README keeps the short version. | 1 d |
 | M5.6 | Scan page polish: job status in Chinese, "no worker seen for N minutes" using a heartbeat (overlaps M1.9), retry button | ◻ | jobs can sit in `queued` forever | 0.5 d |
 
 ---
@@ -257,6 +257,11 @@ overruled with one line.
     were only reachable from the removed agent's `onAction`, so keeping the second parameter would
     have left a fake "AI did this" channel with no producer. `toast(text)` is unchanged for every
     live caller.
+15. **The TV doc follows the code where comments disagree**: a KAJPLATS gets a minimum fade of
+    `KAJ_FADE = 0.25 s`, while the automations' descriptions and the TV sheet's note say 0.4 s. The
+    doc states 0.25 s and points at the guarded step script; changing the constant is a product
+    decision, not something to hide in prose. The tool stays the source of truth and the README keeps
+    its short recipe, linking to [`TV.md`](TV.md) for the long form.
 
 ## Definition of done (personal product line)
 
