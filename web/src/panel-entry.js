@@ -99,7 +99,7 @@ class House3DPanel extends HTMLElement {
 
   /** house3d: "Language changed · tap to apply" above the panel and any open overlay. */
   #showLangBar() {
-    if (!this.isConnected) return;
+    if (!this.isConnected || !this.#mounted) return; // the first mount still renders in the new language
     const text = tr('Language changed · tap to apply');
     if (this.#langBar) { this.#langBar.textContent = text; return; }
     const bar = document.createElement('button');
