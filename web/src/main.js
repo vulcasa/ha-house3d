@@ -238,15 +238,20 @@ async function boot() {
   const [fx, fy, fw, fh] = (new URLSearchParams(location.search).get('fold') || '').split(',').map(Number);
   let fold = window.__HOUSE_BOOT__?.fold || (fh ? { x: fx, y: fy, width: fw, height: fh } : null);
   let layout = null;
-  let wasWide = innerWidth >= 600;
+  let wasWide = (app.getBoundingClientRect().width || innerWidth) >= 600;
   // house3d: stacked, the controls pull up to the full height by their grip (ui/pullup.js).
   const card = panel.canvas.closest('.card');
   const pull = isPhone ? createPullUp({ root, card, header: card.querySelector('.top'), stage: card.querySelector('.stage'),
     panel: card.querySelector('.panel'), sheet: card.querySelector('.sheet') }) : null;
   function applyLayout() {
     if (!isPhone) return;
-    const next = phoneLayout(innerWidth, innerHeight, fold, layoutPin());
-    const wide = innerWidth >= 600;
+    // Inside Home Assistant the card is narrower than the window (sidebar + panel padding): size
+    // the layout from the element we actually fill, or the split gives the controls far too little.
+    const box = app.getBoundingClientRect();
+    const width = Math.round(box.width) || innerWidth;
+    const height = Math.round(box.height) || innerHeight;
+    const next = phoneLayout(width, height, fold, layoutPin());
+    const wide = width >= 600;
     // Opening a Duo replays the sweep the panel plays when it appears.
     if (layout && wide && !wasWide && !reduceMotion) world.intro();
     wasWide = wide;
@@ -278,6 +283,7 @@ async function boot() {
   }
   applyInsets();
   new ResizeObserver(() => (isPhone ? applyInsets() : world.resize())).observe(panel.canvas);
+  new ResizeObserver(applyLayout).observe(app);
 
   const show = () => { world.setRunning(true); if (!reduceMotion) world.intro(); };
   const hide = () => { world.setRunning(false); };
