@@ -802,6 +802,7 @@ const ZH = {
   "A wall plate. Link it to its Home Assistant switch below to switch it from the dashboard; unlinked, it is a plain switch that only shows which devices it powers. It snaps to the nearest wall of its room.": "墙壁开关面板。在下方连接到对应的 Home Assistant 开关后可从仪表盘控制；未连接时只是普通开关，仅显示它给哪些设备供电。它会吸附到房间最近的墙上。",
   "Follow the TV picture": "跟随电视画面",
   "its colour comes from the top of the TV screen": "颜色取自电视画面顶部",
+  "Language changed · tap to apply": "语言已更改 · 点击应用",
   'A room': '房间',
   'A light': '灯具',
   'An AC': '空调',
@@ -822,6 +823,13 @@ const ZH = {
 
 const DICTS = { zh: ZH };
 let lang = 'en';
+const listeners = new Set();
+
+/** Calls back after a real language change (not on a repeated setLang). */
+export function onLangChange(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
 
 /** 'zh-Hans', 'zh-CN', 'zh' … → 'zh'; everything else → 'en'. */
 export function normalizeLang(value) {
@@ -831,6 +839,7 @@ export function normalizeLang(value) {
 export function setLang(value) {
   const next = normalizeLang(value);
   if (next === lang) return lang;
+  const previous = lang;
   lang = next;
   try {
     // The attribute drives the CSS font stack. The document language is only ours to set on the
@@ -840,6 +849,7 @@ export function setLang(value) {
       document.documentElement.lang = next === 'zh' ? 'zh-Hans' : 'en';
     }
   } catch { /* no document (tests) */ }
+  for (const fn of listeners) { try { fn(next, previous); } catch { /* one bad listener must not stop others */ } }
   return lang;
 }
 

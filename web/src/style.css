@@ -778,6 +778,17 @@ html.ios #app *, html.ios .house3d-overlay * { -webkit-tap-highlight-color: tran
 house3d-panel, house3d-card { display: block; position: relative; width: 100%; height: 100%; background: var(--bg); }
 house3d-panel > #app, house3d-card > #app { height: 100%; }
 .house3d-overlay { position: fixed; inset: 0; z-index: 2147483000; background: var(--bg); overflow: hidden; }
+
+/* house3d: a language change needs one tap (i18n strings are placed at render time). Above the
+   overlay, so it is visible with the editor or the scan page open too. */
+.house3d-lang-bar {
+  position: fixed; left: 50%; top: 12px; transform: translateX(-50%);
+  z-index: 2147483600; padding: 10px 16px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--warm); color: #1d1305; cursor: pointer;
+  font: 600 13px/1.2 -apple-system, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+}
 html.ios #app { padding: 0; place-items: stretch; }
 html.ios .card {
   --stage-h: var(--split-start, min(470px, 52%));
