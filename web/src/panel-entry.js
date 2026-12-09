@@ -14,7 +14,7 @@
 // module resource: `/local/house3d/panel.js?v=<build>`.
 
 import css from './style.css?inline';
-import { setLang, currentLang, onLangChange, tr } from './i18n.js';
+import { setLang, currentLang, onLangChange, tr, forcedLang } from './i18n.js';
 
 // The full-bleed layout in style.css is keyed off `html.ios` / `html.split`, which do not exist
 // inside Home Assistant's shadow root. Re-state the essential layout as :host rules for the copy
@@ -73,7 +73,7 @@ class House3DPanel extends HTMLElement {
     if (!hass) return;
     // The rest of the app reads Home Assistant through ha.js#getHass(), which looks here first.
     window.__HASS__ = hass;
-    if (hass.language) setLang(hass.language);
+    if (hass.language && !forcedLang) setLang(hass.language); // ?lang= is an explicit override
     // Home Assistant may set properties before or after the element is connected: mount on the
     // first hass either way, so the viewer never starts against the demo plan.
     if (this.isConnected) this.#mount();

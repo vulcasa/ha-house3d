@@ -886,6 +886,11 @@ const ZH = {
 
 };
 
+// ?lang= is an explicit override for this page load; the panel must not let hass.language win.
+export const forcedLang = (() => {
+  try { return new URLSearchParams(location.search).get('lang'); } catch { return null; }
+})();
+
 const DICTS = { zh: ZH };
 let lang = 'en';
 const listeners = new Set();
