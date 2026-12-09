@@ -1,0 +1,125 @@
+// house3d: the embedded entry — a Home Assistant panel or Lovelace card, no iframe.
+//
+// Home Assistant hands the element its live `hass` object (and updates it on every state change),
+// so the app borrows it the same way the iframe build borrowed its parent's. Two tags are
+// registered:
+//
+//   <house3d-panel>  for `panel_custom` with `embed_iframe: false`
+//   <house3d-card>   for a dashboard card: `type: custom:house3d-card` (what tools/setup_dashboard.py writes)
+//
+// The editor and the photo-scan page open as full-screen overlays above the panel, so the panel
+// only has to mount the viewer once and the Home Assistant page is never navigated away from.
+//
+// Build: `web/vite.config.js` emits `panel.js` (stable name) + hashed chunks. Serve it as a frontend
+// module resource: `/local/house3d/panel.js?v=<build>`.
+
+import css from './style.css?inline';
+import { setLang } from './i18n.js';
+
+function injectStyles() {
+  if (document.getElementById('house3d-style')) return;
+  const style = document.createElement('style');
+  style.id = 'house3d-style';
+  style.textContent = css;
+  document.head.appendChild(style);
+}
+
+class House3DPanel extends HTMLElement {
+  #hass = null;
+  #app = null;
+  #mounted = false;
+  #overlay = null;
+  #config = null;
+  #route = null;
+
+  set hass(hass) {
+    this.#hass = hass || null;
+    if (!hass) return;
+    // The rest of the app reads Home Assistant through ha.js#getHass(), which looks here first.
+    window.__HASS__ = hass;
+    if (hass.language) setLang(hass.language);
+  }
+
+  get hass() { return this.#hass; }
+
+  set narrow(value) { this.toggleAttribute('narrow', Boolean(value)); }
+
+  set route(value) { this.#route = value; }
+
+  /** Lovelace cards get their YAML/visual-editor options here; none are needed yet. */
+  setConfig(config) { this.#config = config || {}; }
+
+  connectedCallback() {
+    if (this.#mounted) return;
+    this.#mounted = true;
+    injectStyles();
+    this.#app = document.createElement('div');
+    this.#app.id = 'app';
+    this.appendChild(this.#app);
+    if (this.#hass) window.__HASS__ = this.#hass;
+    window.__HOUSE_ROUTER__ = {
+      openEditor: (options) => this.#open('editor', options),
+      openScan: (room) => this.#open('scan', { room }),
+    };
+    import('./main.js').catch((error) => {
+      this.#app.textContent = `House 3D could not start: ${error?.message || error}`;
+      console.error('[house3d] panel failed to start', error);
+    });
+  }
+
+  disconnectedCallback() {
+    this.#close();
+  }
+
+  async #open(kind, options) {
+    if (this.#overlay) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'house3d-overlay';
+    overlay.dataset.mode = kind;
+    document.body.appendChild(overlay);
+    this.#overlay = overlay;
+    document.documentElement.classList.add(kind === 'editor' ? 'mode-editor' : 'mode-scan');
+    // The 3D stage behind the overlay needs no frames while it is covered.
+    window.__house?.world?.setRunning(false);
+    const close = () => this.#close();
+    try {
+      if (kind === 'editor') {
+        const module = await import('./editor/editor.js');
+        await module.bootEditor(overlay, { onLeave: close, ...(options || {}) });
+      } else {
+        const module = await import('./scan/scan.js');
+        await module.bootScan(overlay, {
+          onLeave: close,
+          onEdit: (next) => { close(); this.#open('editor', next); },
+        });
+      }
+    } catch (error) {
+      close();
+      window.__house?.panel?.toast?.(String(error?.message || error), true);
+      console.error(`[house3d] ${kind} failed to start`, error);
+    }
+  }
+
+  #close() {
+    if (!this.#overlay) return;
+    this.#overlay.remove();
+    this.#overlay = null;
+    document.documentElement.classList.remove('mode-editor', 'mode-scan');
+    window.__house?.world?.setRunning(true);
+  }
+}
+
+class House3DCard extends House3DPanel {}
+
+if (!customElements.get('house3d-panel')) customElements.define('house3d-panel', House3DPanel);
+if (!customElements.get('house3d-card')) customElements.define('house3d-card', House3DCard);
+
+// Makes the card appear in the dashboard's "Add card" picker.
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: 'house3d-card',
+  name: 'House 3D',
+  description: 'A live 3D model of your home, with your real lights and devices.',
+  preview: false,
+  documentationURL: 'https://github.com/kichappa/ha-house3d',
+});

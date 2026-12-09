@@ -348,4 +348,5 @@ document.getElementById('hide')?.addEventListener('click', () => document.queryS
 await build();
 publish();
 setInterval(tick, 1000);
-frame.src = import.meta.env.DEV ? 'index.html' : 'app.html'; // the dev server serves the app as index.html
+// house3d: the demo page's own query (?lang=zh, ?quality=low…) reaches the framed app too.
+frame.src = (import.meta.env.DEV ? 'index.html' : 'app.html') + location.search; // the dev server serves the app as index.html

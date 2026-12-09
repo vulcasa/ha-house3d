@@ -36,8 +36,19 @@ const REGIONS = [
 
 const round = (v, step = 0.05) => Math.round(v / step) * step;
 const fix = (v) => Math.round(v * 1000) / 1000;
-// house3d: the editor runs in the same frame as the dashboard; leaving it goes back there.
+// house3d: standalone, leaving the editor goes back to the dashboard URL. Embedded in a panel the
+// router passes `onLeave`, which removes the overlay and resumes the viewer instead.
+let leaveEditor = null;
+let disposePreview = null;
 const closeEditor = () => {
+  if (leaveEditor) {
+    const leave = leaveEditor;
+    leaveEditor = null;
+    try { disposePreview?.(); } catch { /* nothing else to free */ }
+    disposePreview = null;
+    leave();
+    return;
+  }
   const u = new URL(location.href);
   u.searchParams.delete('mode');
   u.searchParams.delete('section');
@@ -96,7 +107,8 @@ const K = MAC
 
 const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'item';
 
-export async function bootEditor(root) {
+export async function bootEditor(root, options = {}) {
+  leaveEditor = options.onLeave || null;
   let doc = structuredClone(await loadRawConfig());
   for (const key of Object.values(KEYS)) doc[key] ||= [];
 
@@ -105,9 +117,10 @@ export async function bootEditor(root) {
   const sectionSel = (at) => (at === 'connections' ? { kind: 'connections' }
     : at.startsWith('service:') ? { kind: 'service', service: at.slice(8) }
       : at === 'tuya' ? { kind: 'service', service: 'smartlife' } : { kind: 'home' });
-  let sel = sectionSel(window.__HOUSE_BOOT__?.section || new URLSearchParams(location.search).get('section') || '');
+  let sel = sectionSel(options.section || window.__HOUSE_BOOT__?.section || new URLSearchParams(location.search).get('section') || '');
   let dirty = false;
   let world = null;
+  disposePreview = () => { world?.dispose?.(); world = null; };
   let phone = null; // the iPhone's layout and gestures, set up by buildPhoneLayout()
   let previewLights = true;
   let level = levelsOf(doc)[0].id; // the floor being edited
@@ -136,11 +149,12 @@ export async function bootEditor(root) {
   let proposal = null;
   (async () => {
     const q = new URLSearchParams(location.search);
+    const jobId = options.proposal || q.get('proposal');
     try {
       if (q.get('proposalUrl')) proposal = await (await fetch(q.get('proposalUrl'))).json();
-      else if (q.get('proposal') && getHass()) {
+      else if (jobId && getHass()) {
         const cfg = await getHass().callWS({ type: 'lovelace/config', url_path: 'house3d-scans' });
-        proposal = (cfg.jobs || []).find((j) => j.id === q.get('proposal'))?.proposal || null;
+        proposal = (cfg.jobs || []).find((j) => j.id === jobId)?.proposal || null;
       }
     } catch (e) { toast(`Could not load the scan proposal: ${e.message || e}`, true); }
     if (proposal) {

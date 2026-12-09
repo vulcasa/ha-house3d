@@ -1,6 +1,12 @@
 import { haptic } from '../bridge.js';
+import { tr } from '../i18n.js';
+
+// Attributes whose value is read by people, so they are translated like text children.
+const SPOKEN = new Set(['title', 'aria-label', 'placeholder', 'alt']);
 
 // Minimal hyperscript helper: h('div.class', { onclick, style, ... }, ...children)
+// house3d: literal text and spoken attributes go through tr(), so translating a label means
+// adding it to the dictionary (i18n.js) — no call site changes, English falls back by itself.
 export function h(spec, props, ...children) {
   const [tag, ...classes] = spec.split('.');
   const el = document.createElement(tag || 'div');
@@ -14,11 +20,11 @@ export function h(spec, props, ...children) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'style') Object.assign(el.style, v);
     else if (k === 'vars') for (const [name, val] of Object.entries(v)) el.style.setProperty(name, val);
-    else el.setAttribute(k, v === true ? '' : v);
+    else el.setAttribute(k, typeof v === 'string' && SPOKEN.has(k) ? tr(v) : v === true ? '' : v);
   }
   for (const c of children.flat(Infinity)) {
     if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    el.append(c instanceof Node ? c : document.createTextNode(typeof c === 'string' ? tr(c) : String(c)));
   }
   return el;
 }

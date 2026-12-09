@@ -1,0 +1,95 @@
+# 面板与中文（产品线改造说明）
+
+本文记录这个 fork 相对上游 `kichappa/ha-house3d` 的两项结构性改造：**原生面板/卡片**（不再用 iframe）
+和**中文界面**。安装方式、构建产物和已知限制都在这里。
+
+![中文面板](media/zh-panel.png)
+
+## 1. 不再用 iframe：`panel.js` + `<house3d-card>`
+
+上游的做法是在 Lovelace 视图里放一张 `iframe` 卡片，页面再伸手到父窗口里拿 `hass`。这要求同源、
+要往父页面注入 CSS 做全屏（`kiosk.js`），而且每次构建都得换 URL 绕过 HA 对 `/local` 的 31 天缓存。
+
+现在构建会额外产出一个**稳定文件名**的模块 `dist/panel.js`，由 Home Assistant 作为前端资源加载，
+注册两个自定义元素：
+
+| 元素 | 用途 |
+|---|---|
+| `<house3d-card>` | 仪表盘卡片：`type: custom:house3d-card`（`setup_dashboard.py` 默认写这个） |
+| `<house3d-panel>` | `panel_custom` 侧栏面板（`embed_iframe: false`） |
+
+Home Assistant 会把实时的 `hass` 对象作为属性赋给元素，并在每次状态变化时重新赋值；元素把它放到
+`window.__HASS__`，`web/src/ha.js#getHass()` 优先读这里，其余代码完全不用改。CSS 只作用于
+`#app` / `.house3d-overlay` 内部，`html, body` 规则只在独立页面（`index.html`，带 `house3d-host` 类）生效，
+所以不会重排 Home Assistant 自己的页面。
+
+编辑器和拍照扫描页改为**覆盖层**（`position: fixed`）打开，关闭时移除覆盖层并恢复 3D 渲染，
+整个过程不再导航离开 HA 页面。独立页面模式（`index.html?mode=editor`）仍然保留，方便开发。
+
+### 安装
+
+```sh
+tools/install.sh root@homeassistant.local:/config/www/house3d
+HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=<长期令牌> python3 tools/setup_dashboard.py
+```
+
+`setup_dashboard.py` 现在会：
+
+1. 把 `/local/house3d/panel.js?v=<构建号>` 注册为 **module** 前端资源（已存在则更新 URL，用来绕缓存）；
+2. 把 `house-3d` 仪表盘写成「一个 panel 视图 + `custom:house3d-card`」，保留你自己加的其它视图；
+3. 把计划库 `house3d-data` 改为**所有用户可读**（写入仍由 `saveStoredPlan` 里的管理员判断把关），
+   这样家里的非管理员账号看到的是真实户型，而不是演示户型。
+
+### 也可以用 YAML 的 panel_custom
+
+```yaml
+panel_custom:
+  - name: house3d
+    sidebar_title: House 3D
+    sidebar_icon: mdi:home-floor-3
+    url_path: house-3d
+    module_url: /local/house3d/panel.js
+    embed_iframe: false
+    require_admin: false
+```
+
+改完需要重启 Home Assistant。面板模式下同样享受原生 `hass`，编辑器和扫描页照样以覆盖层打开。
+
+## 2. 中文界面
+
+![中文编辑器](media/zh-editor.png)
+
+- **语言来源**：`?lang=zh`（会记住）→ Home Assistant 用户语言（`hass.language`）→ 浏览器语言。
+  任何 `zh` 开头都按中文处理，其余按英文。
+- **字典位置**：`web/src/i18n.js`。键是源码里的英文原文，值是译文；缺条目自动回落英文，不会漏字或报错。
+- **静态文案**：`h()`（`web/src/ui/dom.js`）在渲染文本和 `title` / `aria-label` / `placeholder`
+  时自动查字典，所以加一句翻译只需要往字典里加一行，不用改调用点。
+- **动态文案**：带数字/时间的句子用 `t('共 {n} 盏', { n })`，例如
+  `tf('{on} of {total} on', …)`、`tf('off in {time}', …)`；时长用 `timers.js#spoken()`，中文输出「2 小时 5 分」。
+- **不翻译的内容**：户型名、房间名、设备名、场景名——这些是用户数据（来自 `demo.json` 或 HA 实体名）。
+
+界面截图：`docs/media/zh-panel.png`（面板）、`docs/media/zh-editor.png`（编辑器覆盖层）。
+
+## 3. 已知限制 / 下一步
+
+| 项目 | 现状 |
+|---|---|
+| 编辑器文案覆盖 | 主要界面已翻译；少数深层提示（Tuya 登录细节、部分校验报错）仍是英文，继续补 `i18n.js` 即可 |
+| 浅色主题 | 界面仍是作者设定的深色；跟 `hass.themes.darkMode` 走是 M3 的可选项 |
+| 缓存 | `panel.js` 是稳定文件名，靠 `?v=` 更新；`setup_dashboard.py` 每次安装后必须重跑 |
+| 卡片尺寸 | 卡片铺满仪表盘 panel 视图；若放进普通卡片网格，需要用 `layout: panel` 或给它足够高度 |
+| 旧 iframe 路径 | `index.html?v=` 仍可用，便于回退与对照 |
+| 测试 | 目前只有构建 + `check_plan.py` 的 CI；面板/编辑器的自动化测试见路线图 M0/M3 |
+
+## 4. 开发与验收
+
+```sh
+cd web && npm ci
+npm run dev            # 独立页面：http://127.0.0.1:5199/index.html?lang=zh
+npm run build          # dist/：index.html + panel.js + hashed chunks
+python3 ../tools/check_plan.py public/plans/demo.json
+```
+
+面板模式的本地验证：把 `dist/` 用任意静态服务器跑起来，打开一个包含
+`<house3d-card style="display:block;height:100vh">` 并 `import('./panel.js')` 的页面即可；
+没有 `hass` 时会用演示户型，3D、卡片布局、语言切换都能验证。

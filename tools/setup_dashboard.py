@@ -79,9 +79,25 @@ if DIST.exists():
     version = m.group(1) if m else version
 
 w = WS()
+# The panel is the new default: a module resource registers <house3d-panel>/<house3d-card>, and the
+# dashboard is one full-width panel view with that card. No iframe, so Home Assistant hands the
+# element its live `hass` object directly.
+asm = w.call({"type": "lovelace/resources/list"})
+resources = {r["url"].split("?")[0]: r for r in asm.get("result", [])}
+url = f"/local/house3d/panel.js?v={version}"
+existing = resources.get("/local/house3d/panel.js")
+if existing:
+    r = w.call({"type": "lovelace/resources/update", "resource_id": existing["id"], "url": url})
+    print("updated the panel module:", "ok" if r.get("success") else r.get("error"))
+else:
+    r = w.call({"type": "lovelace/resources/create", "res_type": "module", "url": url})
+    print("created the panel module:", "ok" if r.get("success") else r.get("error"))
+
 have = {d["url_path"] for d in w.call({"type": "lovelace/dashboards/list"})["result"]}
 for path, title, icon, sidebar, admin in [
-    ("house3d-data", "House 3D (plan storage)", "mdi:database", False, True),
+    # Read by every household member (the dashboard shows in the sidebar); writes are gated by
+    # hass.user.is_admin in web/src/ha.js#saveStoredPlan, so non-admins only get the read.
+    ("house3d-data", "House 3D (plan storage)", "mdi:database", False, False),
     ("house3d-scans", "House 3D (scan jobs)", "mdi:camera", False, True),
     ("house-3d", "House 3D", "mdi:home-floor-3", True, False),
 ]:
@@ -89,7 +105,17 @@ for path, title, icon, sidebar, admin in [
         r = w.call({"type": "lovelace/dashboards/create", "url_path": path, "title": title, "icon": icon,
                     "show_in_sidebar": sidebar, "require_admin": admin, "mode": "storage"})
         print(f"created {path}:", r.get("success"), r.get("error") or "")
-cfg = {"views": [{"title": "House", "path": "house", "type": "panel",
-                  "cards": [{"type": "iframe", "url": f"/local/house3d/index.html?v={version}"}]}]}
+
+# Keep any views the user added next to ours; only replace our own first view.
+try:
+    current = w.call({"type": "lovelace/config", "url_path": "house-3d"}).get("result") or {}
+except Exception:
+    current = {}
+views = [v for v in current.get("views", []) if v.get("path") != "house"]
+views.insert(0, {"title": "House", "path": "house", "type": "panel",
+                 "cards": [{"type": "custom:house3d-card"}]})
+cfg = {**current, "views": views}
 r = w.call({"type": "lovelace/config/save", "url_path": "house-3d", "config": cfg})
 print("House 3D dashboard:", "ok" if r.get("success") else r.get("error"), f"(build {version})")
+if not r.get("success"):
+    raise SystemExit(r.get("error") or "saving the dashboard failed")

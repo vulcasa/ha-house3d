@@ -19,9 +19,9 @@
   color-scheme: dark;
 }
 
-* { box-sizing: border-box; }
+#app, #app *, .house3d-overlay, .house3d-overlay * { box-sizing: border-box; }
 
-html, body {
+html.house3d-host, html.house3d-host body {
   height: 100%;
   margin: 0;
   overflow: hidden;
@@ -33,7 +33,7 @@ html, body {
   cursor: default;
 }
 
-body {
+html.house3d-host body {
   background:
     radial-gradient(90% 70% at 20% 0%, #5b6f8f 0%, transparent 60%),
     radial-gradient(80% 80% at 90% 100%, #6e5a4a 0%, transparent 60%),
@@ -42,8 +42,8 @@ body {
 
 html.native body { background: transparent; }
 
-button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#app button, .house3d-overlay button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
+#app button:focus-visible, .house3d-overlay button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .icon { display: block; flex: none; }
 
 #app {
@@ -770,8 +770,14 @@ html.native .card { width: auto; height: auto; box-shadow:
 /* The same panel fills the whole screen: no card, no notch, safe areas respected,
    and controls sized for a thumb instead of a pointer. */
 
-html.ios, html.ios body { background: var(--bg); }
-html.ios * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+html.house3d-host.ios, html.house3d-host.ios body { background: var(--bg); }
+html.ios #app *, html.ios .house3d-overlay * { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+
+/* house3d: embedded as a panel/card, the element itself paints the dark stage; the Home
+   Assistant page behind it is never restyled. */
+house3d-panel, house3d-card { display: block; position: relative; width: 100%; height: 100%; background: var(--bg); }
+house3d-panel > #app, house3d-card > #app { height: 100%; }
+.house3d-overlay { position: fixed; inset: 0; z-index: 2147483000; background: var(--bg); overflow: hidden; }
 html.ios #app { padding: 0; place-items: stretch; }
 html.ios .card {
   --stage-h: var(--split-start, min(470px, 52%));
@@ -923,7 +929,7 @@ html.ios .card.relayout .panel:not(.hidden), html.ios .card.relayout .sheet:not(
 
 @media (prefers-reduced-motion: reduce) {
   /* The island has its own calm version (island.css): snapping it open looks broken. */
-  html:not(.mode-island) *, html:not(.mode-island) *::before, html:not(.mode-island) *::after {
+  #app *, #app *::before, #app *::after, .house3d-overlay *, .house3d-overlay *::before, .house3d-overlay *::after {
     animation-duration: 1ms !important; transition-duration: 1ms !important;
   }
 }
@@ -1172,3 +1178,9 @@ html.pulling, html.pulling * { user-select: none; -webkit-user-select: none; }
   html.ios .home-sub { font-size: 12px; }
 }
 
+
+
+/* house3d: Chinese reads better with a CJK-first stack. */
+html[data-lang="zh"] #app, html[data-lang="zh"] .house3d-overlay {
+  font-family: -apple-system, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif;
+}

@@ -6,6 +6,7 @@
 //   automation "when it turns on: wait D, turn it off" (a delay) or "on for D: turn it off" (a `for`)
 // watchTimers() reports, every second, which items are counting down: { left, total } in seconds.
 import { getHass } from './ha.js';
+import { currentLang } from './i18n.js';
 
 const list = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
 const objectId = (eid) => eid.split('.')[1] || '';
@@ -153,6 +154,7 @@ export function longLeft(s) {
 /** "2 h 5 min" for durations people set. */
 export function spoken(s) {
   const hh = Math.floor(s / 3600), mm = Math.round((s % 3600) / 60);
+  if (currentLang() === 'zh') return [hh ? `${hh} 小时` : '', mm ? `${mm} 分` : ''].filter(Boolean).join(' ') || '0 分';
   return [hh ? `${hh} h` : '', mm ? `${mm} min` : ''].filter(Boolean).join(' ') || '0 min';
 }
 

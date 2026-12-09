@@ -27,7 +27,10 @@ const ROOT_CSS = `
 // The shadow roots to style: home-assistant-main (sidebar) and hui-root (dashboard header).
 function roots() {
   try {
-    const ha = window.parent !== window && window.parent.document.querySelector('home-assistant');
+    // Inside an iframe (the old panel build) Home Assistant is the parent document; embedded as a
+    // panel/card it is this document.
+    const doc = window.parent !== window ? window.parent.document : document;
+    const ha = doc.querySelector('home-assistant');
     const main = ha?.shadowRoot?.querySelector('home-assistant-main')?.shadowRoot;
     const lovelace = main?.querySelector('ha-panel-lovelace');
     const root = lovelace?.shadowRoot?.querySelector('hui-root')?.shadowRoot;

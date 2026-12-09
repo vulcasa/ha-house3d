@@ -42,16 +42,23 @@ function safeAreaTop() {
   return top;
 }
 
+// house3d: inside a panel/card the editor and the scan page open over the panel instead of
+// navigating the Home Assistant page away (see panel-entry.js); the standalone page still uses URLs.
 function openMode(mode, room) {
+  const router = window.__HOUSE_ROUTER__;
+  if (mode === 'scan' && router?.openScan) { router.openScan(room); return; }
   const u = new URL(location.href);
   u.searchParams.set('mode', mode);
   if (room) u.searchParams.set('room', room);
   location.href = u.toString();
 }
 
-function openEditor() {
+function openEditor(options) {
+  const router = window.__HOUSE_ROUTER__;
+  if (router?.openEditor) { router.openEditor(options); return; }
   const u = new URL(location.href);
   u.searchParams.set('mode', 'editor');
+  if (options?.section) u.searchParams.set('section', options.section);
   location.href = u.toString();
 }
 

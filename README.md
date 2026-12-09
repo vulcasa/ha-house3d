@@ -74,9 +74,17 @@ tools/install.sh root@homeassistant.local:/config/www/house3d      # or a mounte
 HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=<long-lived token> python3 tools/setup_dashboard.py
 ```
 
-`setup_dashboard.py` creates the **House 3D** sidebar dashboard (an iframe on
-`/local/house3d/index.html`) and two hidden admin dashboards that store the plan and scan jobs.
-Run both commands again after updating: HA caches `/local` for 31 days, so each build gets a new URL.
+`setup_dashboard.py` registers `/local/house3d/panel.js` as a frontend module and creates the
+**House 3D** sidebar dashboard as one panel view with a `custom:house3d-card`. Home Assistant hands
+the card its live `hass` object directly — there is no iframe. The same module also registers
+`<house3d-panel>` for a YAML `panel_custom` with `embed_iframe: false` (see
+[docs/PANEL.zh-CN.md](docs/PANEL.zh-CN.md)). Two hidden dashboards store the plan and scan jobs.
+Run both commands again after updating: HA caches `/local` for 31 days, so `panel.js` is requested
+with a new `?v=` each build.
+
+This fork also ships a Chinese interface: it follows the Home Assistant user's language, and
+`?lang=zh` / `?lang=en` overrides it. All strings live in `web/src/i18n.js`; see
+[docs/PANEL.zh-CN.md](docs/PANEL.zh-CN.md) for how to add a translation.
 
 Then open House 3D and press the sliders button for the editor. Draw your rooms, add lamps and
 devices, link each to an entity ("Real device"), and press **Save & apply**.

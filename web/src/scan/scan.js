@@ -53,7 +53,7 @@ async function shrink(file) {
   }
 }
 
-export async function bootScan(root) {
+export async function bootScan(root, options = {}) {
   const hass = getHass();
   const raw = await loadRawConfig().catch(() => null);
   const rooms = (raw?.rooms || []).filter((r) => !r.partOf && !r.hidden);
@@ -61,6 +61,7 @@ export async function bootScan(root) {
   let busy = false;
 
   const back = () => {
+    if (options.onLeave) { options.onLeave(); return; }
     const u = new URL(location.href);
     u.searchParams.delete('mode');
     location.href = u.toString();
@@ -133,6 +134,7 @@ export async function bootScan(root) {
       h('div', h('b', name(j.room)), h('span', ` · ${j.files?.length || 0} photos · ${new Date(j.created).toLocaleString()}`)),
       h(`span.pill${j.status === 'done' ? '.on' : ''}`, j.status + (j.error ? `: ${j.error}` : '')),
       j.status === 'done' ? h('button.btn', { onclick: () => {
+        if (options.onEdit) { options.onEdit({ proposal: j.id }); return; }
         const u = new URL(location.href);
         u.searchParams.set('mode', 'editor');
         u.searchParams.set('proposal', j.id);
