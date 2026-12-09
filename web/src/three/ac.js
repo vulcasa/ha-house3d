@@ -139,8 +139,15 @@ export class ACUnit {
 
     const running = this.power > 0.004;
     this.flow.visible = running;
-    if (running) this.writeFlow();
-    return running || Math.abs(this.hoverGoal - this.hover) > 0.004 || this.goal !== this.power;
+    // The airflow only needs animating while it is new: after a few seconds the streaks are a
+    // static detail, and keeping the render loop alive for them cost a 60 fps frame forever.
+    const now = performance.now();
+    if (running && (!this.wasRunning || this.goal !== this.lastGoal)) this.flowUntil = now + 8000;
+    this.wasRunning = running;
+    this.lastGoal = this.goal;
+    const flowMoving = running && now < (this.flowUntil || 0);
+    if (flowMoving) this.writeFlow();
+    return flowMoving || Math.abs(this.hoverGoal - this.hover) > 0.004 || this.goal !== this.power;
   }
 
   writeFlow() {

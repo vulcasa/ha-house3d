@@ -75,13 +75,14 @@ export class LiteBloom {
    *   strength/threshold as UnrealBloomPass (0.34 / 1.0 match the full path's look);
    *   samples = MSAA of the scene target (0 = none).
    */
-  constructor(renderer, { strength = 0.34 * 0.6 * 1.6, threshold = 1.0, knee = 0.5, samples = 0 } = {}) {
+  constructor(renderer, { strength = 0.22 * 0.6 * 1.6, threshold = 1.0, knee = 0.5, samples = 0 } = {}) {
     this.renderer = renderer;
     this.samples = samples;
     // Two scene targets: after a sharp redraw (dynamic resolution) the other one still holds the
     // last soft frame, which the composite fades out (startFade).
     this.sceneA = target(4, 4, { depthBuffer: true, samples });
-    this.sceneB = target(4, 4, { depthBuffer: true, samples });
+    // The second scene target only exists for a crossfade; allocated on the first one.
+    this.sceneB = null;
     this.scene = this.sceneA;
     this.prev = null;
     this.fadeStart = 0;
@@ -114,6 +115,7 @@ export class LiteBloom {
     w = Math.max(1, Math.round(w));
     h = Math.max(1, Math.round(h));
     if (keepPrev) {
+      if (!this.sceneB) this.sceneB = target(4, 4, { depthBuffer: true, samples: this.samples });
       this.prev = this.scene;
       this.scene = this.scene === this.sceneA ? this.sceneB : this.sceneA;
     } else {
@@ -178,7 +180,7 @@ export class LiteBloom {
 
   dispose() {
     this.sceneA.dispose();
-    this.sceneB.dispose();
+    this.sceneB?.dispose();
     for (const l of this.levels) { l.a.dispose(); l.b.dispose(); }
     this.down.dispose();
     this.blur.dispose();

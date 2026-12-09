@@ -46,7 +46,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   const listen = (type, fn, opts = {}) => canvas.addEventListener(type, fn, { ...opts, signal: listening.signal });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, G.pixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 0.94;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // the model is static: shadow maps are rendered once
@@ -74,8 +74,33 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   let wallsMoved = false; // the lamps' shadow maps are out of date
   const floors = new Map(); // level id -> { group, house }
   const zoneMeshes = new Map(); // house3d: "level|group id" -> zone mesh
+  const zoneGroupsById = new Map(); // level id -> the zone group built for it
+  let zoneGroups = []; // the HA groups as of the last setGroups()
   let sunPlaced = null;
   const ZONE_IDLE = 0.15;
+
+  // Zones are expensive (per-texel over the whole floor, several blur passes per group), and only
+  // the floor on show is ever drawn: build lazily and keep what was built.
+  function clearZones() {
+    for (const group of zoneGroupsById.values()) group.parent?.remove(group);
+    zoneGroupsById.clear();
+    for (const z of zoneMeshes.values()) { z.material.map?.dispose(); z.material.dispose(); z.geometry.dispose(); }
+    zoneMeshes.clear();
+  }
+
+  function ensureZones(id) {
+    if (!zoneGroups.length || zoneGroupsById.has(id)) return;
+    const l = levelById.get(id);
+    if (!l) return;
+    const { group, meshes } = buildZones(config, zoneGroups, l);
+    floors.get(id).group.add(group);
+    zoneGroupsById.set(id, group);
+    for (const [gid, m] of meshes) {
+      m.userData.goal = ZONE_IDLE;
+      m.material.opacity = ZONE_IDLE;
+      zoneMeshes.set(`${id}|${gid}`, m);
+    }
+  }
   for (const l of config.levels) {
     const group = new THREE.Group();
     group.position.y = l.elevation;
@@ -83,7 +108,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     const furniture = buildFurniture(config.furniture.filter((f) => f.level === l.id));
     group.add(house.group, furniture);
     scene.add(group);
-    floors.set(l.id, { group, house });
+    floors.set(l.id, { group, house, furniture });
     // house3d: low power (G.batch): what never changes after build is merged into a few meshes
     // (three/batch.js): ~920 draw calls a frame became ~200 on the Tab S3. Each wall side that
     // sinks for the camera stays its own scope; the floors stay (hidden) as picking targets.
@@ -181,8 +206,13 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
 
   // The floors above the one on show are lifted off; the ones under it stay, unlit, as its base.
   function showLevel() {
-    for (const [id, { group }] of floors) group.visible = levelById.get(id).elevation <= level.elevation;
+    for (const [id, { group, furniture }] of floors) {
+      group.visible = levelById.get(id).elevation <= level.elevation;
+      // The floors under the shown one stay as its base, but their furniture is hidden work.
+      furniture.visible = id === level.id;
+    }
     for (const unit of [...lights.values(), ...acs.values()]) unit.group.visible = unit.cfg.level === level.id;
+    ensureZones(level.id);
     hitTargets = [
       ...[...lights.values()].filter((u) => u.group.visible).map((u) => u.hit),
       ...[...acs.values()].filter((u) => u.group.visible).map((u) => u.hit),
@@ -300,10 +330,6 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  const sunDisc = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow('#fff1c9'), transparent: true, depthWrite: false, toneMapped: false }));
-  sunDisc.scale.setScalar(span * 0.16);
-  sunDisc.visible = false;
-  scene.add(sunDisc);
   // an "N" on the base, on the true-north side of the model
   const northMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow('#ff6b5a', 'N'), transparent: true, depthWrite: false }));
   northMark.scale.setScalar(0.9);
@@ -347,9 +373,6 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
       g.opacity = 0.22 + 0.25 * day;
     }
     sky.color.set('#8ea6ff').lerp(new THREE.Color('#bcd4ff'), day);
-    sunDisc.visible = up > 0;
-    sunDisc.position.copy(base).addScaledVector(dir, span * 1.15);
-    sunDisc.material.color.set('#ffb36b').lerp(new THREE.Color('#ffffff'), day);
   }
   placeSun();
   sunPlaced = placeSun;
@@ -375,7 +398,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.34, 0.5, 1.0));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.22, 0.5, 1.02));
     composer.addPass(new OutputPass());
     composer.setPixelRatio(renderer.getPixelRatio());
     if (width && height) composer.setSize(width, height);
@@ -396,6 +419,8 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   // every material, a fixed number of slots per light type stays in the shaders, idle lights
   // filling the ones no lit light needs. More lit lights than slots grows the slots (once).
   const LIGHT_SLOTS = { PointLight: 3, SpotLight: 2 };
+  // A plan with many windows/rooms must not grow the shader without bound: cap the slots.
+  const SLOT_CAP = { PointLight: 8, SpotLight: 6 };
   const slotCount = { PointLight: 0, SpotLight: 0 };
   const beamSet = new Set(windowBeams.map((b) => b.beam));
   let localLights = null;
@@ -442,7 +467,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
         if (!shownInScene(l)) continue; // another floor: not in the shaders anyway
         (l.intensity > 0 || l.castShadow ? lit : idle).push(l);
       }
-      slotCount[type] = Math.max(slotCount[type], LIGHT_SLOTS[type], lit.length);
+      slotCount[type] = Math.min(SLOT_CAP[type], Math.max(slotCount[type], LIGHT_SLOTS[type], lit.length));
       let free = slotCount[type] - lit.length;
       for (const l of lit) l.visible = true;
       for (const l of idle) { l.visible = free > 0; free--; }
@@ -965,7 +990,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   // drag) the stage draws at motionPixelRatio so it stays smooth; once it has been still for a
   // moment it draws again at pixelRatio, as sharp as the screen allows. Lamps fading or fans
   // spinning with the camera still are drawn sharp. Without motionPixelRatio: always pixelRatio.
-  const STILL_AFTER = 0.08; // seconds of (sub-pixel) stillness before the sharp redraw
+  const STILL_AFTER = 0.25; // seconds of stillness before the sharp redraw (a longer wait = fewer target reallocations)
   const STILL_PX = 0.5;     // camera movement per frame, in CSS px, that counts as still
   const prStill = () => Math.min(window.devicePixelRatio || 1, G.pixelRatio);
   const prMotion = () => (G.motionPixelRatio > 0 ? Math.min(prStill(), G.motionPixelRatio) : prStill());
@@ -1107,6 +1132,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
       if (!G.glow && composer) dropComposer();
       if ('shadowMix' in patch && G.shadowMix !== false) sun.castShadow = G.sunShadows;
       if ('lampShadows' in patch || 'lampShadowCap' in patch || 'lightBudget' in patch || 'shadowMix' in patch) {
+        if ('lightBudget' in patch) { slotCount.PointLight = 0; slotCount.SpotLight = 0; }
         litKey = '';
         assignShadows();
         for (const sh of lampShadows) sh.needsUpdate = true;
@@ -1202,14 +1228,11 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     },
 
     // house3d: Home Assistant groups as rounded floor zones (faint; bright while highlighted).
+    // Built for the floor on show only, and cached: a 20×15 m floor is ~190k texels per group.
     setGroups(groups) {
-      for (const z of zoneMeshes.values()) { z.parent?.remove(z); z.material.map?.dispose(); z.material.dispose(); z.geometry.dispose(); }
-      zoneMeshes.clear();
-      for (const l of config.levels) {
-        const { group, meshes } = buildZones(config, groups, l);
-        floors.get(l.id).group.add(group);
-        for (const [id, m] of meshes) { m.userData.goal = ZONE_IDLE; m.material.opacity = ZONE_IDLE; zoneMeshes.set(`${l.id}|${id}`, m); }
-      }
+      clearZones();
+      zoneGroups = groups || [];
+      ensureZones(level.id);
       wake(3);
     },
     showGroup(id, on) {

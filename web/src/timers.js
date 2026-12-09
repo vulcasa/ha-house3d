@@ -30,6 +30,10 @@ function seconds(d) {
   return null;
 }
 
+// Automation configs are immutable until the automation is reloaded (which replaces its state and
+// last_updated). Caching them turns the 10-minute refind from N websocket round-trips into 0.
+const configCache = new Map(); // automation entity -> { stamp, config }
+
 /** Every linked item that has a timer: Map(item id -> { entity, tplink?, countdown?, autos[] }). */
 export async function findTimers(config) {
   const hass = getHass();
@@ -44,8 +48,22 @@ export async function findTimers(config) {
 
   // automations that switch something off a while after it comes on
   const autos = new Map(); // entity -> [{ automation, name, delay, mode }]
-  const autoIds = Object.keys(st).filter((e) => e.startsWith('automation.'));
-  const configs = await Promise.all(autoIds.map((e) => hass.callWS?.({ type: 'automation/config', entity_id: e }).then((r) => [e, r?.config], () => [e, null])));
+  const linked = [...(config.lights || []), ...(config.acs || [])].some((l) => l.link?.id || l.tuya?.deviceId);
+  const autoIds = linked && hass.callWS ? Object.keys(st).filter((e) => e.startsWith('automation.')) : [];
+  const configs = [];
+  for (let i = 0; i < autoIds.length; i += 6) {
+    const chunk = autoIds.slice(i, i + 6);
+    configs.push(...await Promise.all(chunk.map(async (e) => {
+      const stamp = `${st[e]?.state}|${st[e]?.last_updated || ''}`;
+      const hit = configCache.get(e);
+      if (hit && hit.stamp === stamp) return [e, hit.config];
+      try {
+        const r = await hass.callWS({ type: 'automation/config', entity_id: e });
+        configCache.set(e, { stamp, config: r?.config ?? null });
+        return [e, r?.config ?? null];
+      } catch { return [e, null]; }
+    })));
+  }
   let uuid = null; // entity registry id -> entity id (device triggers and actions name entities that way)
   const needsUuid = configs.some(([, c]) => c && JSON.stringify(c).includes('"device_id"'));
   if (needsUuid) {

@@ -27,6 +27,9 @@ export function lightColor(state, out = new THREE.Color()) {
 
 const DARK = '#23262e';
 
+// house3d: global lamp gain, tuned down after the lamps read as over-exposed on a dark stage.
+const LAMP_GAIN = 0.72;
+
 function glowMaterial() {
   return new THREE.MeshStandardMaterial({ color: '#8d8f96', roughness: 0.6, emissive: '#000000', emissiveIntensity: 1 });
 }
@@ -651,14 +654,14 @@ export class LightUnit {
   write() {
     const out = this.lightOn ? Math.pow(this.level, 1.5) : 0;
     for (const l of this.lights) {
-      l.intensity = l.userData.max * out;
+      l.intensity = l.userData.max * out * LAMP_GAIN;
       l.color.copy(this.color);
     }
     // Lamp bodies stay faintly readable when off and hot enough to bloom when on.
-    const e = this.level > 0.001 && this.lightOn ? (0.8 + 1.7 * Math.pow(this.level, 0.7)) * this.glowScale : 0;
+    const e = this.level > 0.001 && this.lightOn ? (0.4 + 0.9 * Math.pow(this.level, 0.7)) * this.glowScale : 0;
     for (const m of this.glow) {
       m.emissive.copy(this.color);
-      m.emissiveIntensity = e + this.hover * 0.5;
+      m.emissiveIntensity = e + this.hover * 0.28;
       if (this.level < 0.001) m.emissive.copy(tmp.set('#5b6b93'));
       m.color.copy(tmp.set('#8d8f96')).lerp(this.color, this.lightOn ? Math.min(1, this.level * 2) : 0);
     }

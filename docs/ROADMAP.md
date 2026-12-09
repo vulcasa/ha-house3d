@@ -65,15 +65,15 @@ path → refused; a corrupt plan → one click from the previous version.
 
 | ID | Item | Status | Evidence | Effort |
 |---|---|---|---|---|
-| M2.1 | Light budget: window fills/beams out of the `lit` count (own fixed slots, fade by window area), cap the high-water mark, reset it when graphics change | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L437-L450) `slotCount = Math.max(...)` | 0.5 d |
-| M2.2 | AC airflow animates at 15–20 fps on low power or stops after N seconds without interaction | ◻ 🔀 | [`ac.js`](../web/src/three/ac.js#L139-L143) returns active while `power > 0`; first launch switches one on | 0.5 d |
+| M2.1 | Light budget: window fills/beams out of the `lit` count (own fixed slots, fade by window area), cap the high-water mark, reset it when graphics change | ✅ (cap; window light still counts toward it) | [`world.js`](../web/src/three/world.js#L437-L450) `slotCount = Math.max(...)` | 0.5 d |
+| M2.2 | AC airflow animates at 15–20 fps on low power or stops after N seconds without interaction | ✅ | [`ac.js`](../web/src/three/ac.js#L139-L143) returns active while `power > 0`; first launch switches one on | 0.5 d |
 | M2.3 | Wake only on a real resume (`if (!world.isRunning())`) | ✅ 🔀 | [`main.js`](../web/src/main.js) `resume` + [`world.js`](../web/src/three/world.js#L1256) | 15 min |
 | M2.4 | Free what is unused: drop the composer when `glow` turns off; fix the impossible `G.glowLite && composer` in the GPU ladder | ✅ 🔀 | [`world.js`](../web/src/three/world.js#L1101-L1104), [`world.js`](../web/src/three/world.js#L478-L484) | 30 min |
-| M2.5 | Per-floor visibility: hide furniture below the shown floor; build group zones lazily per level and cache | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L181-L186), [`world.js`](../web/src/three/world.js#L1203-L1210) | 1 d |
-| M2.6 | Render targets: allocate the crossfade target lazily, add hysteresis (sharpen after ~300 ms still, soften after 2 moving frames) | ◻ | [`glow.js`](../web/src/three/glow.js) allocates two full-size depth targets | 1 d |
-| M2.7 | Startup cost: pre-filter automatic-timer discovery by linked device, cache configs, cap concurrency (currently every automation's config, every 10 min) | ◻ | [`timers.js`](../web/src/timers.js) `findTimers` | 0.5 d |
+| M2.5 | Per-floor visibility: hide furniture below the shown floor; build group zones lazily per level and cache | ✅ | [`world.js`](../web/src/three/world.js#L181-L186), [`world.js`](../web/src/three/world.js#L1203-L1210) | 1 d |
+| M2.6 | Render targets: allocate the crossfade target lazily, add hysteresis (sharpen after ~300 ms still, soften after 2 moving frames) | ✅ | [`glow.js`](../web/src/three/glow.js) allocates two full-size depth targets | 1 d |
+| M2.7 | Startup cost: pre-filter automatic-timer discovery by linked device, cache configs, cap concurrency (currently every automation's config, every 10 min) | ✅ | [`timers.js`](../web/src/timers.js) `findTimers` | 0.5 d |
 | M2.8 | Benchmark guard: headless run of `world.bench(4)` on `demo.json`, fail on a draw-call/fps regression | ◻ | benchmark exists, no CI | 1 d |
-| M2.9 | State delivery: subscribe to `state_changed` over `hass.connection` (keep the 250 ms poll as fallback for the demo), pause polls while `document.hidden`, resync on return, keep the unsubscribes | ◻ | [`ha.js`](../web/src/ha.js#L223-L259) scans every device 4×/s forever; render stops when hidden but polls do not | 1–2 d |
+| M2.9 | State delivery: subscribe to `state_changed` over `hass.connection` (keep the 250 ms poll as fallback for the demo), pause polls while `document.hidden`, resync on return, keep the unsubscribes | ✅ | [`ha.js`](../web/src/ha.js#L223-L259) scans every device 4×/s forever; render stops when hidden but polls do not | 1–2 d |
 
 Exit: with an AC on the page reaches idle; `world.debugState()` (new) exposes `running`, `awake`,
 `slotCount`, draw calls for tests; bench within 5 % of baseline.
@@ -226,7 +226,12 @@ overruled with one line.
 8. **Device truth wins**: values Home Assistant reports are no longer filtered by the plan's
    `capabilities` or clamped to its `min/max`; the plan only gates what the tile offers. A lamp that
    gained colour or a thermostat at 32 °C now displays what it really is.
-9. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
+9. **Visual tuning (user request)**: the sun disc sprite was removed (it sat in the sky and
+   distracted from the model; the directional light and shadows stay), and lamps were turned down
+   globally: `LAMP_GAIN 0.72`, emissive `0.4 + 0.9·level^0.7` (was `0.8 + 1.7`), bloom strength
+   `0.22` (was `0.34`), bloom threshold `1.02`, tone-mapping exposure `0.94` (was `1.05`). Easy to
+   tweak back in `lights.js` / `world.js`.
+10. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
    A legacy plan that relied on either will now fail validation (with the recovery page / editor
    message); the editor no longer offers cross-floor parts. This is the one change that can reject
    an existing plan, hence the note.

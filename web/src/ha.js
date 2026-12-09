@@ -254,13 +254,22 @@ export async function command({ id, patch, state }) {
 const stale = new Set();
 export const resync = (id) => { stale.add(id); };
 
-/** Watches the linked entities and reports their changes as `applyRemote` updates. */
+/** Watches the linked entities and reports their changes as `applyRemote` updates.
+ *  Pushes through the frontend's own `state_changed` subscription when the borrowed hass exposes
+ *  one; falls back to the 250 ms poll (the demo, a mock) and pauses while the page is hidden. */
 export function watch(apply, { interval = 250 } = {}) {
   // house3d: per plan item, not per entity: two items can share one entity (a bike and the plug
   // its charger is on); keyed by entity, only the first of them would hear of a change.
   const seen = new Map(); // item id -> { s, t }: last state objects (the frontend replaces them on change)
   let first = true;
+  let stopped = false;
+  let poll = 0;
+  let unsub = null;
+  let subscribing = false;
+  let queued = 0;
+
   const tick = () => {
+    if (stopped || document.hidden) return;
     const hass = getHass();
     if (!hass) return;
     const update = { lights: {}, acs: {}, features: {} };
@@ -288,9 +297,52 @@ export function watch(apply, { interval = 250 } = {}) {
     first = false;
     if (any) apply(update);
   };
+
+  // A burst of state_changed events becomes one scan.
+  const schedule = () => {
+    if (queued) return;
+    queued = setTimeout(() => { queued = 0; tick(); }, 40);
+  };
+
+  const startPoll = () => { if (!poll && !stopped) poll = setInterval(tick, interval); };
+  const stopPoll = () => { if (poll) { clearInterval(poll); poll = 0; } };
+
+  const subscribe = () => {
+    const conn = getHass()?.connection;
+    if (!conn || typeof conn.subscribeEvents !== 'function') { startPoll(); return; }
+    if (subscribing || unsub) return;
+    subscribing = true;
+    conn.subscribeEvents(() => schedule(), 'state_changed')
+      .then((off) => {
+        subscribing = false;
+        if (stopped) { try { off(); } catch { /* gone */ } return; }
+        unsub = off;
+        stopPoll();
+      })
+      .catch(() => { subscribing = false; startPoll(); });
+  };
+
   tick();
-  const timer = setInterval(tick, interval);
-  return () => clearInterval(timer);
+  subscribe();
+  // The demo/mock has no connection object, and a reconnect replaces the subscription: keep an eye
+  // on it cheaply instead of polling the whole device map four times a second.
+  const health = setInterval(() => {
+    const conn = getHass()?.connection;
+    if (!conn) { startPoll(); return; }
+    if (conn.connected === false && unsub) { try { unsub(); } catch { /* gone */ } unsub = null; }
+    if (conn.connected !== false && !unsub) subscribe();
+  }, 5000);
+  const onVisible = () => { if (!document.hidden) tick(); };
+  document.addEventListener('visibilitychange', onVisible);
+
+  return () => {
+    stopped = true;
+    clearInterval(health);
+    clearTimeout(queued);
+    stopPoll();
+    try { unsub?.(); } catch { /* gone */ }
+    document.removeEventListener('visibilitychange', onVisible);
+  };
 }
 
 // ---------- the editor: Home Assistant's entities, and where the plan is kept ----------
