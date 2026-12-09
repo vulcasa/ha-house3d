@@ -478,7 +478,8 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     glBad++;
     if (glBad === 2) {
       console.warn(`[house3d] GL error ${err} on every frame: freeing and rebuilding the shadow maps`);
-      if (G.glowLite && composer) dropComposer();
+      // The full-bloom path is the memory hog this step exists for; the lean path has no composer.
+      if (!G.glowLite && composer) { G.glow = false; dropComposer(); }
       rebuildShadowMaps();
     } else if (glBad === 4 && G.lampShadows) {
       glFault = `lamp shadows off for this session (GL error ${err})`;
@@ -1102,6 +1103,8 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
       if ('glowSamples' in patch && bloom) { bloom.dispose(); bloom = null; }
       // the lean glow never needs UnrealBloom's buffers (tens of MB of GPU memory): free them
       if (G.glowLite && composer) dropComposer();
+      // Glow off: those buffers are dead weight too, not only on the lean path.
+      if (!G.glow && composer) dropComposer();
       if ('shadowMix' in patch && G.shadowMix !== false) sun.castShadow = G.sunShadows;
       if ('lampShadows' in patch || 'lampShadowCap' in patch || 'lightBudget' in patch || 'shadowMix' in patch) {
         litKey = '';
@@ -1258,6 +1261,8 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
       if (on) wake(4);
       else if (raf) { cancelAnimationFrame(raf); raf = 0; }
     },
+
+    isRunning: () => running,
 
     // keepRenderer: the renderer goes on to a new world (see `renderer` above), so this frees what
     // the scene holds on the GPU instead of dropping the whole context. Call it after the new world

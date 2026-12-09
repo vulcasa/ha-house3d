@@ -321,7 +321,7 @@ async function boot() {
     haptic('error');
   };
   // The loop pauses whenever the page is hidden; any sign of life resumes it.
-  const resume = () => { if (!document.hidden) world.setRunning(true); };
+  const resume = () => { if (!document.hidden && !world.isRunning()) world.setRunning(true); };
   document.addEventListener('visibilitychange', () => (document.hidden ? hide() : resume()));
   for (const type of ['focus', 'pageshow', 'pointermove', 'pointerdown']) window.addEventListener(type, resume, { passive: true });
 

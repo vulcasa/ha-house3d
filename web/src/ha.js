@@ -187,6 +187,31 @@ export function callsFor(entity, patch, current, stateObj, states = null) {
   return out;
 }
 
+/** Which state keys one service call is responsible for, so a failure only rolls those back. */
+function keysForCall(domain, service, data, patch) {
+  const keys = [];
+  const add = (...k) => { for (const x of k) if (x in patch && !keys.includes(x)) keys.push(x); };
+  if (domain === 'light') {
+    if (service === 'turn_off') add('on');
+    else if (service === 'turn_on' && data.variables) add('on', 'brightness', 'temp', 'color'); // the fade script
+    else {
+      if ('brightness_pct' in data) add('brightness');
+      if ('color_temp_kelvin' in data) add('temp');
+      if ('rgb_color' in data) { add('color'); add('temp'); }
+      if (patch.on === true) add('on'); // turn_on without attributes still switches it on
+    }
+  } else if (domain === 'climate') {
+    if (service === 'set_hvac_mode') add('on', 'mode');
+    else if (service === 'set_temperature') add('target');
+    else if (service === 'set_fan_mode') add('fan');
+    else if (service === 'set_swing_mode') add('swing');
+    else if (service === 'set_preset_mode') add('sleep', 'eco');
+  } else if (['switch', 'fan', 'input_boolean', 'media_player'].includes(domain)) {
+    add('on');
+  }
+  return keys;
+}
+
 // ---------- the live link between a plan and Home Assistant ----------
 
 const devices = new Map(); // plan device id -> { kind, entity, sensor }
@@ -210,7 +235,17 @@ export async function command({ id, patch, state }) {
   const calls = callsFor(dev.entity, patch, state, hass.states[dev.entity], hass.states);
   for (const [domain, service, data] of calls) {
     const { entity_id, ...rest } = data;
-    await hass.callService(domain, service, rest, { entity_id });
+    try {
+      await hass.callService(domain, service, rest, { entity_id });
+    } catch (error) {
+      // Only the keys this call carried are in doubt; the store's rollback reads `detail.failed`.
+      const failed = keysForCall(domain, service, data, patch);
+      if (failed.length) {
+        const detail = (error && typeof error === 'object') ? (error.detail || {}) : {};
+        Object.defineProperty(error, 'detail', { value: { ...detail, failed }, configurable: true });
+      }
+      throw error;
+    }
   }
 }
 
