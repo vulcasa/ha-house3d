@@ -31,6 +31,7 @@ class House3DPanel extends HTMLElement {
   #mounted = false;
   #mountTimer = 0;
   #overlay = null;
+  #dispose = null;
   #config = null;
   #route = null;
 
@@ -99,16 +100,22 @@ class House3DPanel extends HTMLElement {
     window.__house?.world?.setRunning(false);
     const close = () => this.#close();
     try {
+      // Both modules return a dispose() that frees their timers, listeners, observers and the
+      // preview world; it is called before the overlay is removed (and again on disconnect).
+      let dispose = null;
       if (kind === 'editor') {
         const module = await import('./editor/editor.js');
-        await module.bootEditor(overlay, { onLeave: close, ...(options || {}) });
+        dispose = await module.bootEditor(overlay, { onLeave: close, ...(options || {}) });
       } else {
         const module = await import('./scan/scan.js');
-        await module.bootScan(overlay, {
+        dispose = await module.bootScan(overlay, {
           onLeave: close,
           onEdit: (next) => { close(); this.#open('editor', next); },
         });
       }
+      // Closed while the module was still loading: nothing may be left behind.
+      if (this.#overlay !== overlay) { try { dispose?.(); } catch { /* already gone */ } return; }
+      this.#dispose = typeof dispose === 'function' ? dispose : null;
     } catch (error) {
       close();
       window.__house?.panel?.toast?.(String(error?.message || error), true);
@@ -117,9 +124,14 @@ class House3DPanel extends HTMLElement {
   }
 
   #close() {
-    if (!this.#overlay) return;
-    this.#overlay.remove();
+    const overlay = this.#overlay;
+    if (!overlay) return;
+    // Clear the fields first, so the teardown cannot re-enter this close or run twice.
     this.#overlay = null;
+    const dispose = this.#dispose;
+    this.#dispose = null;
+    try { dispose?.(); } catch (error) { console.warn('[house3d] overlay teardown failed', error); }
+    overlay.remove();
     document.documentElement.classList.remove('mode-editor', 'mode-scan');
     window.__house?.world?.setRunning(true);
   }

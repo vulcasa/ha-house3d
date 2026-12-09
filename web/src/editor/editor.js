@@ -114,6 +114,26 @@ const slug = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 
 export async function bootEditor(root, options = {}) {
   leaveEditor = options.onLeave || null;
+  // house3d: everything this boot adds to the window or schedules is registered here, so closing
+  // the overlay can give it all back. panel-entry calls the dispose() this returns (also from
+  // disconnectedCallback). The module-level pagehide listener belongs to the page, not to this
+  // editor, and is deliberately left alone.
+  let disposed = false;
+  const disposers = [];   // () => removeEventListener(...)
+  const observers = [];   // ResizeObservers to disconnect
+  const onceTimers = new Set();
+  const onWindow = (type, fn, opts) => {
+    window.addEventListener(type, fn, opts);
+    disposers.push(() => window.removeEventListener(type, fn, opts));
+  };
+  const watch = (observer, target) => { observer.observe(target); observers.push(observer); return observer; };
+  const once = (fn, ms) => {
+    const id = setTimeout(() => { onceTimers.delete(id); if (!disposed) fn(); }, ms);
+    onceTimers.add(id);
+    return id;
+  };
+  const prevOpenSection = incoming.openSection;
+  const prevPlanArrived = incoming.planArrived;
   let doc = structuredClone(await loadRawConfig());
   for (const key of Object.values(KEYS)) doc[key] ||= [];
 
@@ -355,6 +375,7 @@ export async function bootEditor(root, options = {}) {
   }
 
   function toast(text, bad = false) {
+    if (disposed) return;
     toastEl.textContent = text;
     toastEl.className = `toast show${bad ? ' bad' : ''}`;
     clearTimeout(toast.timer);
@@ -579,7 +600,7 @@ export async function bootEditor(root, options = {}) {
     const v = box();
     plan.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
   }
-  new ResizeObserver(() => applyView()).observe(plan);
+  watch(new ResizeObserver(() => applyView()), plan);
 
   // Zooms by `factor` (above 1 is closer) keeping the plan point under (cx, cy) where it is.
   function zoomAt(factor, cx, cy) {
@@ -670,7 +691,7 @@ export async function bootEditor(root, options = {}) {
   const NAP_AFTER = 2500;
   let previewNap = 0;
   function wakePreview() {
-    if (!world) return;
+    if (disposed || !world) return;
     world.setRunning(true);
     clearTimeout(previewNap);
     previewNap = setTimeout(() => world?.setRunning(false), NAP_AFTER);
@@ -678,6 +699,7 @@ export async function bootEditor(root, options = {}) {
 
   let previewTimer = 0;
   function schedulePreview(delay = 600) {
+    if (disposed) return;
     clearTimeout(previewTimer);
     previewTimer = setTimeout(buildPreview, delay);
   }
@@ -686,23 +708,37 @@ export async function bootEditor(root, options = {}) {
   // (GL context, compiled shaders) to the next, which draws once before the old one is freed: no
   // shader recompiles, the bulk of a rebuild on a phone. No batching either: the preview is rebuilt
   // on every edit and merging its meshes cost half of each rebuild, while it rarely draws (it naps).
+  // The canvas outlives rebuilds, so its listeners and ResizeObserver have to be taken off by hand
+  // when the preview is dropped (and when the overlay closes).
+  const WAKE_EVENTS = ['pointerdown', 'pointermove', 'wheel'];
   let previewCanvas = null;
+  let previewObserver = null;
+  function releasePreviewCanvas() {
+    if (!previewCanvas) return;
+    for (const type of WAKE_EVENTS) previewCanvas.removeEventListener(type, wakePreview);
+    previewObserver?.disconnect();
+    const i = observers.indexOf(previewObserver);
+    if (i >= 0) observers.splice(i, 1);
+    previewObserver = null;
+    previewCanvas = null;
+  }
   function previewSurface() {
     if (previewCanvas) return previewCanvas;
     previewCanvas = h('canvas');
     previewHost.replaceChildren(previewCanvas);
-    for (const type of ['pointerdown', 'pointermove', 'wheel']) previewCanvas.addEventListener(type, wakePreview, { passive: true });
-    new ResizeObserver(() => { if (world) { world.resize(); wakePreview(); } }).observe(previewCanvas);
+    for (const type of WAKE_EVENTS) previewCanvas.addEventListener(type, wakePreview, { passive: true });
+    previewObserver = watch(new ResizeObserver(() => { if (world) { world.resize(); wakePreview(); } }), previewCanvas);
     return previewCanvas;
   }
   function dropPreview(content = null) {
     world?.dispose();
     world = null;
-    previewCanvas = null;
+    releasePreviewCanvas();
     previewHost.replaceChildren(...(content ? [content] : []));
   }
 
   function buildPreview() {
+    if (disposed) return;
     previewToggle.replaceChildren(icon(previewLights ? 'bright' : 'moon', 14), previewLights ? 'Lights on' : 'Lights off');
     if (!valid) return;
     if (isPhone && !phone.show3D) { dropPreview(); return; }
@@ -1508,7 +1544,7 @@ export async function bootEditor(root, options = {}) {
     applyView();
   }, { passive: false });
   let spaceHeld = false;
-  window.addEventListener('keyup', (ev) => { if (ev.code === 'Space') { spaceHeld = false; plan.classList.remove('can-pan'); } });
+  onWindow('keyup', (ev) => { if (ev.code === 'Space') { spaceHeld = false; plan.classList.remove('can-pan'); } });
 
   /* ---------- inspector ---------- */
 
@@ -1552,7 +1588,7 @@ export async function bootEditor(root, options = {}) {
         b.dataset.armed = '1';
         b.textContent = 'Tap again to remove';
         haptic('medium');
-        setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
+        once(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
       },
     }, label);
     return b;
@@ -2008,7 +2044,7 @@ export async function bootEditor(root, options = {}) {
           } }, 'Sign out')),
         h('p.note', 'Pick a lamp or an AC on the plan, choose its device under “Smart Life device”, then press “Save & apply”.')),
       deviceList());
-      if (!tuya.devices && !tuya.busy && !tuya.error && isNative) setTimeout(fetchDevices, 0);
+      if (!tuya.devices && !tuya.busy && !tuya.error && isNative) once(fetchDevices, 0);
     } else {
       const codeInput = text();
       codeInput.value = tuya.account.userCode || '';
@@ -2168,7 +2204,7 @@ export async function bootEditor(root, options = {}) {
   function download() {
     const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })), download: `${slug(doc.name)}.json` });
     a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    once(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   async function exportPlan() {
@@ -2213,7 +2249,7 @@ export async function bootEditor(root, options = {}) {
 
   /* ---------- keyboard ---------- */
 
-  window.addEventListener('keydown', (ev) => {
+  onWindow('keydown', (ev) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
     const cmd = ev.metaKey || ev.ctrlKey;
     const key = ev.key.toLowerCase();
@@ -2355,7 +2391,7 @@ export async function bootEditor(root, options = {}) {
     };
     grip.addEventListener('pointerdown', startGrip);
     inspector.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.insp-head')) startGrip(ev); });
-    window.addEventListener('pointermove', (ev) => {
+    onWindow('pointermove', (ev) => {
       if (!gripDrag || ev.pointerId !== gripDrag.id) return;
       const dy = ev.clientY - gripDrag.y;
       if (!gripDrag.moved && Math.abs(dy) < 6) return;
@@ -2374,8 +2410,8 @@ export async function bootEditor(root, options = {}) {
       if (now < Math.min(from, screen * 0.42) * 0.7) closeSheet();
       else setSheet(now > screen * 0.62 ? 'full' : 'peek');
     };
-    window.addEventListener('pointerup', endGrip);
-    window.addEventListener('pointercancel', endGrip);
+    onWindow('pointerup', endGrip);
+    onWindow('pointercancel', endGrip);
 
     function closeSheet() {
       setSheet('closed');
@@ -2575,9 +2611,10 @@ export async function bootEditor(root, options = {}) {
   dirty = false;
   validate();
   schedulePreview(0);
-  incoming.openSection = (at) => select(sectionSel(at));
+  const onSection = (at) => select(sectionSel(at));
+  incoming.openSection = onSection;
   // A plan saved on the other device (the Mac, or the paired iPhone) while this editor is open.
-  incoming.planArrived = (config, from) => {
+  const onPlanArrived = (config, from) => {
     if (dirty) {
       toast(`${from || 'Your other device'} saved a newer plan. Saving here replaces it.`, true);
       return;
@@ -2601,6 +2638,45 @@ export async function bootEditor(root, options = {}) {
     else showDraftBar(draft);
   }
 
-  window.__editor = { get doc() { return doc; }, select, tuya, links, phone };
+  const api = { get doc() { return doc; }, select, tuya, links, phone };
+
+  // house3d: closing the overlay must leave nothing behind. panel-entry calls this before it
+  // removes the overlay, and from disconnectedCallback; closeEditor() reaches it through
+  // onLeave -> #close. Timers, listeners, observers and the preview world are all released here,
+  // so opening and closing the editor repeatedly cannot accumulate any of them.
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    leaveEditor = null;
+    disposePreview = null;
+    if (dirty) { try { writeDraft(); } catch { /* private mode */ } }
+    flushDraft = null;
+    clearTimeout(draftTimer);
+    draftTimer = 0;
+    clearTimeout(typingTimer);
+    typingTimer = 0;
+    clearTimeout(previewNap);
+    previewNap = 0;
+    clearTimeout(previewTimer);
+    previewTimer = 0;
+    clearTimeout(toast.timer);
+    toast.timer = 0;
+    stopLoginPolling();
+    try { links.stopPairing?.(); } catch { /* no pairing in progress */ }
+    if (liveFrame) { cancelAnimationFrame(liveFrame); liveFrame = 0; }
+    for (const id of onceTimers) clearTimeout(id);
+    onceTimers.clear();
+    for (const off of disposers.splice(0)) { try { off(); } catch { /* the page may be gone */ } }
+    for (const observer of observers.splice(0)) { try { observer.disconnect(); } catch { /* already gone */ } }
+    releasePreviewCanvas();
+    try { world?.dispose(); } catch { /* nothing else to free */ }
+    world = null;
+    if (window.__editor === api) window.__editor = null;
+    if (incoming.openSection === onSection) incoming.openSection = prevOpenSection;
+    if (incoming.planArrived === onPlanArrived) incoming.planArrived = prevPlanArrived;
+  }
+
+  window.__editor = api;
   post('ready');
+  return dispose;
 }
