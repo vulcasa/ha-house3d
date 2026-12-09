@@ -1,4 +1,4 @@
-import { loadStoredPlan } from './ha.js';
+import { loadPlanOutcome, getHass } from './ha.js';
 
 // Loads and normalises a floor plan ("home.json"). Everything the 3D scene and the UI
 // know about the apartment comes from this one document, so swapping the file swaps the home.
@@ -123,8 +123,13 @@ export async function loadRawConfig() {
   if (boot?.config) return boot.config;
   // house3d: the plan saved in Home Assistant wins over the bundled one (unless ?plan= asks).
   if (!new URLSearchParams(location.search).get('plan')) {
-    const stored = await loadStoredPlan();
+    // Only an empty store falls back to the demo plan. A store we could not read (HA restarting,
+    // a rejected request) must not silently show a house the user does not live in.
+    const { plan: stored, error } = await loadPlanOutcome();
     if (stored) return stored;
+    if (error && getHass()) {
+      throw new ConfigError(`Could not read the plan from Home Assistant: ${error.message || error.code || error}`);
+    }
   }
   const plan = (boot?.plan !== 'custom' && boot?.plan) || new URLSearchParams(location.search).get('plan') || 'demo';
   const res = await fetch(`./plans/${plan}.json`, { cache: 'no-cache' }); // HA serves /local with a 31-day cache
@@ -194,6 +199,9 @@ export function normalize(raw) {
   for (const r of rawRooms) {
     const main = r.partOf ? mains.get(r.partOf) : r;
     need(main, `Room "${r.id}" is part of unknown room "${r.partOf}"`);
+    // A part is another rectangle of the same floor; adopting the main room's floor silently would
+    // delete the part from its own floor without a word.
+    need(!r.partOf || main.level === r.level, `Room "${r.id}" is part of "${r.partOf}", which is on another floor`);
     roomParts.push({ id: main.id, part: r.id, name: main.name, x: r.x, z: r.z, w: r.w, d: r.d,
       floor: r.partOf ? main.floor : r.floor, level: main.level, active: main.active });
   }
@@ -274,7 +282,7 @@ export function normalize(raw) {
   });
 
   const scenes = (raw.scenes || []).map((s) => {
-    need(typeof s.id === 'string' && s.id, 'A scene is missing an "id"');
+    unique(s.id, 'A scene');
     return { id: s.id, name: s.name || s.id, icon: s.icon || 'sun', lights: s.lights || {}, acs: s.acs || {}, toggle: s.toggle === true };
   });
 

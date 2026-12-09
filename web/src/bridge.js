@@ -26,8 +26,8 @@ export async function call(type, payload = {}) {
   if (type === 'services.info') return { homeassistant: { connected: canCommand(), name: 'This Home Assistant' } };
   if (type === 'devices.all') return { devices: listDevices(), errors: {} };
   if (type === 'savePlan') {
-    await saveStoredPlan(payload.config);
-    return { ok: true };
+    const result = await saveStoredPlan(payload.config, { base: payload.base ?? null });
+    return { ok: true, ...result };
   }
   throw new Error('Not available in Home Assistant');
 }

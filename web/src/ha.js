@@ -338,26 +338,116 @@ export function listDevices() {
 // an admin can change it. The previous version is kept beside it.
 const STORE = 'house3d-data';
 
-export async function loadStoredPlan() {
-  const hass = getHass();
-  if (!hass?.callWS) return null;
-  try {
-    const cfg = await hass.callWS({ type: 'lovelace/config', url_path: STORE });
-    return cfg?.house3d_plan || null;
-  } catch {
-    return null; // nothing saved yet
+/** Stable JSON (object keys sorted, array order kept) for comparing a plan with the stored one. */
+export function canon(value) {
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const k of Object.keys(v).sort()) out[k] = walk(v[k]);
+      return out;
+    }
+    return v;
+  };
+  return JSON.stringify(walk(value ?? null));
+}
+
+/** A save was refused because someone else wrote the plan after this editor loaded it. */
+export class PlanConflictError extends Error {
+  constructor(message, current) {
+    super(message);
+    this.name = 'PlanConflictError';
+    this.current = current;
   }
 }
 
-export async function saveStoredPlan(plan) {
+async function readPlanStore() {
+  const hass = getHass();
+  if (!hass?.callWS) return null;
+  try { return await hass.callWS({ type: 'lovelace/config', url_path: STORE }); } catch { return null; }
+}
+
+/** The stored plan, distinguishing "nothing saved yet" from "could not read it". */
+export async function loadPlanOutcome() {
+  const hass = getHass();
+  if (!hass?.callWS) return { plan: null, error: null };
+  let error = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const cfg = await hass.callWS({ type: 'lovelace/config', url_path: STORE });
+      return { plan: cfg?.house3d_plan || null, error: null };
+    } catch (e) {
+      error = e;
+      if (e?.code === 'config_not_found') return { plan: null, error: null }; // first install
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+  return { plan: null, error };
+}
+
+export async function loadStoredPlan() {
+  return (await loadPlanOutcome()).plan;
+}
+
+/** When and by whom the stored plan was saved, and whether an older copy exists. */
+export async function loadPlanMeta() {
+  const cfg = await readPlanStore();
+  if (!cfg) return null;
+  return { saved: cfg.saved || null, by: cfg.by || null, hasPrevious: Boolean(cfg.house3d_plan_prev) };
+}
+
+export async function loadPreviousPlan() {
+  return (await readPlanStore())?.house3d_plan_prev || null;
+}
+
+export async function saveStoredPlan(plan, { base = null } = {}) {
   const hass = getHass();
   if (!hass?.callWS) throw new Error('Open this page from Home Assistant to save');
   if (!hass.user?.is_admin) throw new Error('Only a Home Assistant admin can change the plan');
-  let prev = null;
-  try { prev = (await hass.callWS({ type: 'lovelace/config', url_path: STORE }))?.house3d_plan || null; } catch { /* first save */ }
+  const cfg = await readPlanStore();
+  const current = cfg?.house3d_plan || null;
+  // Compare and swap: refuse to overwrite a plan that changed since this editor loaded it.
+  if (base != null && canon(current) !== canon(base)) {
+    throw new PlanConflictError('The plan changed elsewhere', current);
+  }
   await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
-    views: [], house3d_plan: plan, house3d_plan_prev: prev, saved: new Date().toISOString(), by: hass.user?.name || null,
+    views: [], house3d_plan: plan, house3d_plan_prev: current, saved: new Date().toISOString(), by: hass.user?.name || null,
   } });
+  return { saved: new Date().toISOString(), by: hass.user?.name || null };
+}
+
+/** Puts the stored previous plan back, keeping the current one as the new "previous". */
+export async function restorePreviousPlan() {
+  const hass = getHass();
+  if (!hass?.callWS) throw new Error('Open this page from Home Assistant to restore');
+  if (!hass.user?.is_admin) throw new Error('Only a Home Assistant admin can change the plan');
+  const cfg = await readPlanStore();
+  if (!cfg?.house3d_plan_prev) throw new Error('No previous plan is stored');
+  const now = new Date().toISOString();
+  await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
+    views: [], house3d_plan: cfg.house3d_plan_prev, house3d_plan_prev: cfg.house3d_plan,
+    saved: now, by: hass.user?.name || null, restored_at: now,
+  } });
+  return cfg.house3d_plan_prev;
+}
+
+/** Marks every linked device for a re-read (after a reconnect). */
+export function resyncAll() {
+  for (const id of devices.keys()) stale.add(id);
+}
+
+/** Reports Home Assistant's connection state; calls back when it flips. Polling is the fallback
+ *  for a mock/embedded hass without a `connection` object. */
+export function watchConnection(cb, { interval = 2000 } = {}) {
+  let last = null;
+  const read = () => {
+    const hass = getHass();
+    const online = Boolean(hass) && (hass.connection ? hass.connection.connected !== false : true);
+    if (online !== last) { last = online; cb(online); }
+  };
+  read();
+  const timer = setInterval(read, interval);
+  return () => clearInterval(timer);
 }
 
 // ---------- groups: HA entities that list member entities (light groups, group.*) ----------

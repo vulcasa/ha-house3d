@@ -26,7 +26,7 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 
 | ID | Item | Status | Acceptance |
 |---|---|---|---|
-| M0.1 | CI: web build, `build:demo`, `tools/check_plan.py web/public/plans/demo.json`, `python -m compileall tools`, `ruff`, `shellcheck` | ◻ | A broken plan or a syntax error fails the PR |
+| M0.1 | CI: web build, `build:demo`, `tools/check_plan.py web/public/plans/demo.json`, `python -m compileall tools`, `ruff`, `shellcheck` | ✅ | A broken plan or a syntax error fails the PR |
 | M0.2 | `docs/ARCHITECTURE.md` (entry points, data flow, storage) + `CONTRIBUTING.md` (dev loop, demo, PR rules) | ◻ | A newcomer runs viewer, editor and demo from the doc alone |
 | M0.3 | Issue/PR templates and labels: `data-loss`, `perf`, `ha-compat`, `i18n` | ◻ | Every M1/M2 item exists as an issue with evidence and acceptance |
 | M0.4 | Docs for the new embedding: [`PANEL.zh-CN.md`](PANEL.zh-CN.md), screenshots, README install section | ✅ | Reader can install the card *and* the YAML panel without reading source |
@@ -42,16 +42,16 @@ can be lost or the UI can lie.
 
 | ID | Item | Status | Evidence | Effort |
 |---|---|---|---|---|
-| M1.1 | Installer guard: refuse unless the target is missing/empty/has `index.html`; stage into `<dir>.new` and swap; `--force`; same for `install.ps1` | ◻ 🔀 | [`install.sh`](../tools/install.sh) `rm -rf "$TARGET"` on the mounted-folder branch | 0.5 d |
-| M1.2 | Plan load must not be silent: distinguish `config_not_found` (demo fallback) from permission/network (retry + banner, never demo); do not substitute the demo plan on a transient WS error | ✅ partial | [`ha.js`](../web/src/ha.js#L306-L315) swallows every error; storage dashboard is now readable by all users (write stays admin-gated), which removes the guaranteed non-admin case | 0.5 d left |
-| M1.3 | Save = compare-and-swap: keep the hash of the loaded plan, re-read before writing, abort with "changed elsewhere"; add a `rev` and have the AI/scan writers re-read | ◻ 🔀 | [`editor.js`](../web/src/editor/editor.js) `save()`; correct pattern already in [`tv_setup.py`](../tools/tv_setup.py#L637-L649) | 1 d |
-| M1.4 | Editor draft: autosave `localStorage` on the existing debounce + `pagehide`, offer "restore unsaved changes" | ◻ | no `beforeunload`/`pagehide` in the editor | 0.5 d |
-| M1.5 | Recovery UI: `fatal()` page and editor get "restore previous plan" (`house3d_plan_prev` is already written) + "open the demo" | ◻ | [`ha.js`](../web/src/ha.js#L317-L326) writes `prev`, nothing reads it | 0.5 d |
-| M1.6 | Per-call rollback: `command()` records which keys each service call covers and rejects with `detail.failed`; the branch in `store.rollback` becomes live | ◻ 🔀 | [`ha.js`](../web/src/ha.js#L208-L216), [`store.js`](../web/src/store.js#L161-L171) | 0.5 d |
+| M1.1 | Installer guard: refuse unless the target is missing/empty/has `index.html`; stage into `<dir>.new` and swap; `--force`; same for `install.ps1` | ✅ 🔀 | [`install.sh`](../tools/install.sh) `rm -rf "$TARGET"` on the mounted-folder branch | 0.5 d |
+| M1.2 | Plan load must not be silent: distinguish `config_not_found` (demo fallback) from permission/network (retry + banner, never demo); do not substitute the demo plan on a transient WS error | ✅ | [`ha.js`](../web/src/ha.js#L306-L315) swallows every error; storage dashboard is now readable by all users (write stays admin-gated), which removes the guaranteed non-admin case | 0.5 d left |
+| M1.3 | Save = compare-and-swap: keep the hash of the loaded plan, re-read before writing, abort with "changed elsewhere"; add a `rev` and have the AI/scan writers re-read | ✅ 🔀 | [`editor.js`](../web/src/editor/editor.js) `save()`; correct pattern already in [`tv_setup.py`](../tools/tv_setup.py#L637-L649) | 1 d |
+| M1.4 | Editor draft: autosave `localStorage` on the existing debounce + `pagehide`, offer "restore unsaved changes" | ✅ | no `beforeunload`/`pagehide` in the editor | 0.5 d |
+| M1.5 | Recovery UI: `fatal()` page and editor get "restore previous plan" (`house3d_plan_prev` is already written) + "open the demo" | ✅ | [`ha.js`](../web/src/ha.js#L317-L326) writes `prev`, nothing reads it | 0.5 d |
+| M1.6 | Per-call rollback: `command()` records which keys each service call covers and rejects with `detail.failed`; the branch in `store.rollback` becomes live | ✅ 🔀 | [`ha.js`](../web/src/ha.js#L208-L216), [`store.js`](../web/src/store.js#L161-L171) | 0.5 d |
 | M1.7 | Device truth over plan metadata: remote readings bypass `sanitizeLight`/`clamp` (a thermostat at 32 °C must not display 30 °C forever); refresh `capabilities`/`min`/`max` from `supported_color_modes`/`min_temp` on watch | ◻ | [`store.js`](../web/src/store.js) `writeAC` clamps remote values; plan `capabilities` is frozen at link time | 0.5 d |
-| M1.8 | Offline banner: use `hass.connection` state, dim controls, resync on reconnect | ◻ | [`ha.js`](../web/src/ha.js#L11-L19) ignores socket state | 0.5 d |
+| M1.8 | Offline banner: use `hass.connection` state, dim controls, resync on reconnect | ✅ | [`ha.js`](../web/src/ha.js#L11-L19) ignores socket state | 0.5 d |
 | M1.9 | Scan jobs: lease + heartbeat, reclaim stale `processing`, retry `update_job`; replace the dashboard read-modify-write race between browser and worker (per-job keys or compare-and-abort); fix the missing `apartment.json` fallback; `https` in the worker WS client | ◻ 🔀 | [`worker.py`](../tools/pipeline/worker.py#L104-L137) never reclaims; fallback file does not exist | 1 d |
-| M1.10 | `setup_dashboard.py`: keep other views ✅, exit non-zero on failure ✅; `--dry-run` that prints the resource URL and view diff; derive `?v=` from the *installed* build (a machine without `web/dist` silently uses `?v=1`) | ✅ partial | [`setup_dashboard.py`](../tools/setup_dashboard.py) | 3 h left |
+| M1.10 | `setup_dashboard.py`: keep other views ✅, exit non-zero on failure ✅; `--dry-run` that prints the resource URL and view diff; derive `?v=` from the *installed* build (a machine without `web/dist` silently uses `?v=1`) | ✅ | [`setup_dashboard.py`](../tools/setup_dashboard.py) | 3 h left |
 | M1.11 | Scenes and "all on/off" batch: one `light.turn_off` with an entity list instead of N calls | ◻ | [`store.js`](../web/src/store.js) `applyScene`/`setAllLights` loop per device | 0.5 d |
 
 Exit: kill HA → banner and recovery; two tabs saving → second refused with a path back; wrong install
@@ -67,8 +67,8 @@ path → refused; a corrupt plan → one click from the previous version.
 |---|---|---|---|---|
 | M2.1 | Light budget: window fills/beams out of the `lit` count (own fixed slots, fade by window area), cap the high-water mark, reset it when graphics change | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L437-L450) `slotCount = Math.max(...)` | 0.5 d |
 | M2.2 | AC airflow animates at 15–20 fps on low power or stops after N seconds without interaction | ◻ 🔀 | [`ac.js`](../web/src/three/ac.js#L139-L143) returns active while `power > 0`; first launch switches one on | 0.5 d |
-| M2.3 | Wake only on a real resume (`if (!world.isRunning())`) | ◻ 🔀 | [`main.js`](../web/src/main.js) `resume` + [`world.js`](../web/src/three/world.js#L1256) | 15 min |
-| M2.4 | Free what is unused: drop the composer when `glow` turns off; fix the impossible `G.glowLite && composer` in the GPU ladder | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L1101-L1104), [`world.js`](../web/src/three/world.js#L478-L484) | 30 min |
+| M2.3 | Wake only on a real resume (`if (!world.isRunning())`) | ✅ 🔀 | [`main.js`](../web/src/main.js) `resume` + [`world.js`](../web/src/three/world.js#L1256) | 15 min |
+| M2.4 | Free what is unused: drop the composer when `glow` turns off; fix the impossible `G.glowLite && composer` in the GPU ladder | ✅ 🔀 | [`world.js`](../web/src/three/world.js#L1101-L1104), [`world.js`](../web/src/three/world.js#L478-L484) | 30 min |
 | M2.5 | Per-floor visibility: hide furniture below the shown floor; build group zones lazily per level and cache | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L181-L186), [`world.js`](../web/src/three/world.js#L1203-L1210) | 1 d |
 | M2.6 | Render targets: allocate the crossfade target lazily, add hysteresis (sharpen after ~300 ms still, soften after 2 moving frames) | ◻ | [`glow.js`](../web/src/three/glow.js) allocates two full-size depth targets | 1 d |
 | M2.7 | Startup cost: pre-filter automatic-timer discovery by linked device, cache configs, cap concurrency (currently every automation's config, every 10 min) | ◻ | [`timers.js`](../web/src/timers.js) `findTimers` | 0.5 d |
@@ -118,7 +118,7 @@ the panel and editor.
 | ID | Item | Status | Notes | Effort |
 |---|---|---|---|---|
 | M5.1 | **AI/MCP**: remove `agent/console.js`, `?mode=agent`, `island/`, `widgets.js`, the never-called `planMenu()` and the eager `createAgent()` — or implement a real endpoint. As shipped, the console fabricates a `trycloudflare` address and activity log and claims "private by design". Keep `plan-edit.js`: pure, validated, and the right base for the scan proposal path. | ◻ | ~1,400 lines that cannot work in this build | 0.5 d remove / 5 d implement |
-| M5.2 | Editor correctness: an undo step boundary at save; arrow-nudge moves the room's riders and openings like dragging does; `partOf` restricted to the same floor (today a part silently adopts the main room's floor); unique scene ids | ◻ | [`editor.js`](../web/src/editor/editor.js) `snapshot()` key never expires, the nudge path skips riders; `config.js` does not `unique(scene.id)` | 1 d |
+| M5.2 | Editor correctness: an undo step boundary at save; arrow-nudge moves the room's riders and openings like dragging does; `partOf` restricted to the same floor (today a part silently adopts the main room's floor); unique scene ids | ✅ | [`editor.js`](../web/src/editor/editor.js) `snapshot()` key never expires, the nudge path skips riders; `config.js` does not `unique(scene.id)` | 1 d |
 | M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ◻ | today: rectangles and cut only | 4 d |
 | M5.4 | Polygon rooms / angled walls — deferred; changes plan model, wall generation, opening parameterisation and hit-testing | ◻ | only if real plans demand it | 5 d |
 | M5.5 | TV setup as a documented recipe (or blueprint) for common TV/soundbar/backlight combinations; the Python CLI stays the source of truth | ◻ | good dry-run + ownership checks already | 1 d |
@@ -197,6 +197,36 @@ Small, isolated, low-conflict — send these so `main` stays close to upstream.
 Fork-only until mature: panel entry, i18n, plan format v2, editor underlay.
 
 ---
+
+---
+
+## Decisions taken while unattended (2026-12-09, 12:00–14:00)
+
+Made without asking, by design of that run; all are reversible and listed here so they can be
+overruled with one line.
+
+1. **Save conflict** is a bar at the foot of the editor with "重新载入" and "仍要覆盖", not a modal.
+   The app deliberately has no blocking dialogs; keeping "overwrite" reachable avoids a dead end
+   when the user really does want their version.
+2. **Drafts** are offered on open (restore / discard), never applied automatically: a silent change
+   to what is on screen is worse than one extra tap. A restored draft stays unsaved and is labelled
+   as such.
+3. **Restore previous** takes two presses (4 s window) and then reloads, so an accidental click
+   cannot overwrite a plan; the current version becomes the new "previous", so it is reversible.
+4. **Offline** shows a bar and keeps the controls usable on the last known state; blocking a wall
+   panel because HA rebooted would be worse than a stale lamp state. Everything is re-read on
+   reconnect.
+5. **A store that cannot be read is not "no plan yet"**: it now opens the recovery page (restore
+   previous / demo / reload) instead of silently showing the demo home. An empty store still opens
+   the demo, which is what a first install needs.
+6. **`setup_dashboard.py --dry-run` still needs a token**, because showing the diff means reading
+   the current dashboard. A missing build id is a hard failure (no silent `?v=1`).
+7. **CI lint scope**: ruff only checks syntax/undefined-name level rules (E9/F63/F7/F82); the tools
+   predate a linter and a full run would be noise, not a gate.
+8. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
+   A legacy plan that relied on either will now fail validation (with the recovery page / editor
+   message); the editor no longer offers cross-floor parts. This is the one change that can reject
+   an existing plan, hence the note.
 
 ## Definition of done (personal product line)
 

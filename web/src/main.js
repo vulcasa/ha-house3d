@@ -9,7 +9,7 @@ import { createPullUp } from './ui/pullup.js';
 import { icon } from './ui/icons.js';
 import { isNative, isPhone, post, incoming, haptic } from './bridge.js';
 import { publishWidgets, runWidgetAction } from './widgets.js';
-import { bindPlan, watch, resync, findGroups, setGroup, watchSun, watchPresence } from './ha.js';
+import { bindPlan, watch, resync, findGroups, setGroup, watchSun, watchPresence, watchConnection, resyncAll, getHass, restorePreviousPlan } from './ha.js';
 import { ZONE_COLORS } from './three/zones.js';
 import { initKiosk, toggleKiosk } from './kiosk.js';
 import { layoutPin, applyUiPrefs } from './prefs.js';
@@ -62,12 +62,24 @@ function openEditor(options) {
   location.href = u.toString();
 }
 
-function fatal(title, error) {
+function fatal(title, error, actions = []) {
   console.error(error);
+  const code = h('code', String(error?.message || error));
+  const row = actions.length ? h('div.fatal-actions', actions.map((action) => h('button.btn', {
+    onclick: async () => {
+      try { await action.run(); } catch (e) { code.textContent = String(e?.message || e); }
+    },
+  }, action.label))) : null;
   app.replaceChildren(h('div.fatal', h('h1', title),
     'The floor plan could not be loaded. Fix the file and reload, or pick another plan from the menu bar icon.',
-    h('code', String(error?.message || error))));
+    code, row));
   post('ready', { error: String(error?.message || error) });
+}
+
+/** Puts Home Assistant's previous plan back and reloads; the current one is kept as the new previous. */
+async function restoreAndReload() {
+  await restorePreviousPlan();
+  location.reload();
 }
 
 async function boot() {
@@ -77,7 +89,11 @@ async function boot() {
     raw = await loadRawConfig();
     config = normalize(structuredClone(raw));
   } catch (error) {
-    fatal('Could not open this home', error);
+    fatal('Could not open this home', error, [
+      { label: '恢复上一版', run: restoreAndReload },
+      { label: '以演示户型打开', run: async () => { location.search = '?plan=demo'; } },
+      { label: '重新载入', run: async () => location.reload() },
+    ]);
     return;
   }
 
@@ -195,6 +211,12 @@ async function boot() {
   // house3d: sunlight from Home Assistant's sun.sun (?sun=azimuth,elevation tries a position)
   const sunQ = new URLSearchParams(location.search).get('sun');
   if (sunQ) { const [az, el] = sunQ.split(',').map(Number); world.setSun({ azimuth: az, elevation: el }); } else watchSun((s) => world.setSun(s));
+
+  // house3d: an unreachable Home Assistant gets a bar, and everything is re-read on reconnect.
+  watchConnection((online) => {
+    panel.setOffline(!online && Boolean(getHass()));
+    if (online && getHass()) resyncAll();
+  });
 
   // house3d: Home Assistant groups -> rounded floor zones + chips (hover shows, tap switches).
   const groups = findGroups(config).map((g, i) => ({ ...g, color: ZONE_COLORS[i % ZONE_COLORS.length] }));

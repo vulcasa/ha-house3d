@@ -1,20 +1,23 @@
 """Creates (or updates) House 3D's dashboards in Home Assistant, over its websocket API (stdlib only).
 
-  HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=<long-lived access token> python3 tools/setup_dashboard.py
+  HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=<long-lived access token> python3 tools/setup_dashboard.py [--dry-run] [--version ID]
 
-- "House 3D" (sidebar, /house-3d): one panel view with an iframe card on /local/house3d/index.html.
-  The card URL carries ?v=<build>: Home Assistant serves /local with a 31-day browser cache, so a new
-  build needs a new URL. Run this again after every install to bump it.
-- "house3d-data" (hidden, admins only): where the editor's "Save & apply" keeps the plan.
+- "House 3D" (sidebar, /house-3d): one panel view with a `custom:house3d-card`. The module resource
+  /local/house3d/panel.js carries ?v=<build>: Home Assistant serves /local with a 31-day browser
+  cache, so a new build needs a new URL. Run this again after every install to bump it.
+- "house3d-data" (hidden, readable by every user): where the editor's "Save & apply" keeps the plan;
+  writes are gated by hass.user.is_admin in the app.
 - "house3d-scans" (hidden, admins only): the photo-scan job queue.
+--dry-run prints the resource URL and the dashboard change without writing anything.
 Create the token in your HA profile (Security -> Long-lived access tokens). It is only read from the
 environment and never written anywhere.
 """
-import base64, json, os, pathlib, re, socket, ssl, struct, sys, urllib.parse
+import argparse, base64, json, os, pathlib, re, socket, ssl, struct, sys, urllib.parse
 
 URL = os.environ.get("HASS_URL", "http://homeassistant.local:8123").rstrip("/")
-TOKEN = os.environ.get("HASS_TOKEN") or sys.exit("Set HASS_TOKEN (a long-lived access token) and HASS_URL.")
-DIST = pathlib.Path(__file__).resolve().parents[1] / "web" / "dist" / "index.html"
+TOKEN = os.environ.get("HASS_TOKEN")
+DIST_DIR = pathlib.Path(__file__).resolve().parents[1] / "web" / "dist"
+DIST = DIST_DIR / "index.html"
 
 
 class WS:
@@ -73,25 +76,60 @@ class WS:
                 return r
 
 
-version = "1"
-if DIST.exists():
-    m = re.search(r'assets/index-([^".]+)\.js', DIST.read_text(encoding="utf-8"))
-    version = m.group(1) if m else version
+def resolve_version(explicit=None):
+    """The build id, or a hard failure: silently reusing ?v=1 makes an update look broken for 31 days."""
+    if explicit:
+        return explicit
+    env = os.environ.get("HOUSE3D_VERSION")
+    if env:
+        return env
+    build = DIST_DIR / "build.txt"
+    if build.exists():
+        value = build.read_text(encoding="utf-8").strip()
+        if value:
+            return value
+    if DIST.exists():
+        m = re.search(r'assets/(?:index|main)-([^".]+)\.js', DIST.read_text(encoding="utf-8"))
+        if m:
+            return m.group(1)
+    sys.exit("Cannot determine the build id. Run tools/install.sh (it writes web/dist/build.txt) "
+             "or pass --version <id>.")
+
+
+parser = argparse.ArgumentParser(description="Create or refresh the House 3D dashboards and resource.")
+parser.add_argument("--dry-run", action="store_true", help="Print what would change; write nothing.")
+parser.add_argument("--version", help="Build id for the cache-busting resource URL.")
+args = parser.parse_args()
+if not TOKEN:
+    sys.exit("Set HASS_TOKEN (a long-lived access token) and HASS_URL.")
+version = resolve_version(args.version)
+if args.dry_run:
+    print(f"dry run: build {version}")
 
 w = WS()
 # The panel is the new default: a module resource registers <house3d-panel>/<house3d-card>, and the
 # dashboard is one full-width panel view with that card. No iframe, so Home Assistant hands the
 # element its live `hass` object directly.
-asm = w.call({"type": "lovelace/resources/list"})
-resources = {r["url"].split("?")[0]: r for r in asm.get("result", [])}
+listing = w.call({"type": "lovelace/resources/list"})
+resources = {r["url"].split("?")[0]: r for r in listing.get("result", [])}
 url = f"/local/house3d/panel.js?v={version}"
 existing = resources.get("/local/house3d/panel.js")
 if existing:
-    r = w.call({"type": "lovelace/resources/update", "resource_id": existing["id"], "url": url})
-    print("updated the panel module:", "ok" if r.get("success") else r.get("error"))
+    if args.dry_run:
+        print(f"would update the panel module: {existing['url']} -> {url}")
+    else:
+        r = w.call({"type": "lovelace/resources/update", "resource_id": existing["id"], "url": url})
+        print("updated the panel module:", "ok" if r.get("success") else r.get("error"))
+        if not r.get("success"):
+            raise SystemExit(r.get("error") or "updating the resource failed")
 else:
-    r = w.call({"type": "lovelace/resources/create", "res_type": "module", "url": url})
-    print("created the panel module:", "ok" if r.get("success") else r.get("error"))
+    if args.dry_run:
+        print(f"would create the panel module: {url}")
+    else:
+        r = w.call({"type": "lovelace/resources/create", "res_type": "module", "url": url})
+        print("created the panel module:", "ok" if r.get("success") else r.get("error"))
+        if not r.get("success"):
+            raise SystemExit(r.get("error") or "creating the resource failed")
 
 have = {d["url_path"] for d in w.call({"type": "lovelace/dashboards/list"})["result"]}
 for path, title, icon, sidebar, admin in [
@@ -102,9 +140,12 @@ for path, title, icon, sidebar, admin in [
     ("house-3d", "House 3D", "mdi:home-floor-3", True, False),
 ]:
     if path not in have:
-        r = w.call({"type": "lovelace/dashboards/create", "url_path": path, "title": title, "icon": icon,
-                    "show_in_sidebar": sidebar, "require_admin": admin, "mode": "storage"})
-        print(f"created {path}:", r.get("success"), r.get("error") or "")
+        if args.dry_run:
+            print(f"would create dashboard {path} (require_admin={admin}, sidebar={sidebar})")
+        else:
+            r = w.call({"type": "lovelace/dashboards/create", "url_path": path, "title": title, "icon": icon,
+                        "show_in_sidebar": sidebar, "require_admin": admin, "mode": "storage"})
+            print(f"created {path}:", r.get("success"), r.get("error") or "")
 
 # Keep any views the user added next to ours; only replace our own first view.
 try:
@@ -115,6 +156,10 @@ views = [v for v in current.get("views", []) if v.get("path") != "house"]
 views.insert(0, {"title": "House", "path": "house", "type": "panel",
                  "cards": [{"type": "custom:house3d-card"}]})
 cfg = {**current, "views": views}
+if args.dry_run:
+    print(f"would set the House 3D dashboard: {len(views) - 1} other view(s) kept, "
+          f"view 'house' -> custom:house3d-card (build {version})")
+    sys.exit(0)
 r = w.call({"type": "lovelace/config/save", "url_path": "house-3d", "config": cfg})
 print("House 3D dashboard:", "ok" if r.get("success") else r.get("error"), f"(build {version})")
 if not r.get("success"):

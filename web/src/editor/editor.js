@@ -10,7 +10,7 @@ import { h, clamp } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { isNative, isPhone, call, post, haptic, incoming, canCommand } from '../bridge.js';
 import { createConnections } from './connections.js';
-import { getHass } from '../ha.js';
+import { getHass, canon, loadPlanMeta, restorePreviousPlan } from '../ha.js';
 import { QUALITY, pinnedQuality, pinQuality } from '../three/quality.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -40,10 +40,15 @@ const fix = (v) => Math.round(v * 1000) / 1000;
 // router passes `onLeave`, which removes the overlay and resumes the viewer instead.
 let leaveEditor = null;
 let disposePreview = null;
+let flushDraft = null;
+// One listener for the page: it always writes the draft of the editor that is open now.
+window.addEventListener('pagehide', () => { try { flushDraft?.(); } catch { /* best effort */ } });
 const closeEditor = () => {
   if (leaveEditor) {
     const leave = leaveEditor;
     leaveEditor = null;
+    try { flushDraft?.(); } catch { /* keep closing */ }
+    flushDraft = null;
     try { disposePreview?.(); } catch { /* nothing else to free */ }
     disposePreview = null;
     leave();
@@ -119,14 +124,76 @@ export async function bootEditor(root, options = {}) {
       : at === 'tuya' ? { kind: 'service', service: 'smartlife' } : { kind: 'home' });
   let sel = sectionSel(options.section || window.__HOUSE_BOOT__?.section || new URLSearchParams(location.search).get('section') || '');
   let dirty = false;
+  // Compare-and-swap base: the plan as this editor loaded it. A save that finds a different plan
+  // stored refuses instead of overwriting someone else's work.
+  let baseCanon = canon(doc);
+  let planMeta = null; // { saved, by, hasPrevious }, read once for the version section
+  loadPlanMeta().then((meta) => {
+    planMeta = meta;
+    if (sel.kind === 'home') renderInspector();
+  }).catch(() => {});
   let world = null;
   disposePreview = () => { world?.dispose?.(); world = null; };
   let phone = null; // the iPhone's layout and gestures, set up by buildPhoneLayout()
+  // A draft left by a previous session: restore it into the editor (still unsaved) or throw it away.
+  function showDraftBar(draft) {
+    const bar = h('div.draft-bar',
+      h('span.draft-text', `发现 ${draft.at ? new Date(draft.at).toLocaleString() : '上次'} 的未保存草稿`),
+      h('button.btn', { onclick: () => { clearDraft(); bar.remove(); toast('已丢弃草稿'); } }, '丢弃'),
+      h('button.btn.primary', { onclick: () => applyDraft(draft, bar) }, '恢复'));
+    root.appendChild(bar);
+  }
+
+  function applyDraft(draft, bar) {
+    doc = draft.doc;
+    for (const key of Object.values(KEYS)) doc[key] ||= [];
+    checkLevel();
+    nameInput.value = doc.name || 'Home';
+    dirty = true;
+    lastSnapshotKey = null;
+    bar.remove();
+    renderSidebar();
+    renderPlan();
+    renderInspector();
+    validate();
+    schedulePreview(0);
+    toast('已恢复未保存的草稿（尚未写入 Home Assistant）');
+  }
+
+  // Restoring the stored previous plan overwrites the current one: two presses, no modal.
+  let restoreArmed = 0;
+  function restorePrevious() {
+    if (!canCommand()) { toast('在 Home Assistant 中打开才能恢复上一版', true); return; }
+    if (Date.now() - restoreArmed > 4000) {
+      restoreArmed = Date.now();
+      toast('再按一次“恢复上一版”：当前计划会被上一版覆盖', true);
+      return;
+    }
+    restoreArmed = 0;
+    restorePreviousPlan().then(() => location.reload()).catch((e) => toast(e.message || String(e), true));
+  }
+
   let previewLights = true;
   let level = levelsOf(doc)[0].id; // the floor being edited
   let view = null; // the part of the plan on show, a box in metres, or null to fit the floor
   const undo = [];
   const redo = [];
+  // Unsaved work survives a reload: a draft is written while editing and offered on the next open.
+  const DRAFT_KEY = 'house3d.draft';
+  let draftTimer = 0;
+  const writeDraft = () => {
+    clearTimeout(draftTimer);
+    draftTimer = 0;
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ at: Date.now(), doc })); } catch { /* private mode */ }
+  };
+  const clearDraft = () => {
+    clearTimeout(draftTimer);
+    draftTimer = 0;
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* private mode */ }
+  };
+  const readDraft = () => {
+    try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch { return null; }
+  };
   const tuya = {
     info: window.__HOUSE_BOOT__?.tuya || { configured: false, accessId: '', region: 'eu' },
     account: window.__HOUSE_BOOT__?.smartLife || { connected: false, userCode: '', account: '' },
@@ -255,6 +322,8 @@ export async function bootEditor(root, options = {}) {
   }
   function touch({ inspector: redrawInspector = true } = {}) {
     dirty = true;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(writeDraft, 500);
     if (drag) { liveDirty = true; livePlan(); return; }
     if (!redrawInspector) {
       livePlan();
@@ -1580,6 +1649,11 @@ export async function bootEditor(root, options = {}) {
           get: () => pinnedQuality() || 'auto', set: (v) => { pinQuality(v === 'auto' ? null : v); toast('Reload the dashboard on this device to apply'); }, event: 'change',
         }),
         h('p.note', `This device's graphics chip: ${QUALITY.gpu || 'unknown'}. Low power draws at normal resolution without the glow effect and lamp shadows (the sun still casts them). Stored on this device only.`)),
+      section('Version',
+        h('button.btn', { onclick: restorePrevious }, icon('undo', 14, 2.1), '恢复上一版'),
+        h('p.note', planMeta?.hasPrevious
+          ? `上一版保存于 ${planMeta.saved ? new Date(planMeta.saved).toLocaleString() : '未知时间'}${planMeta.by ? `，由 ${planMeta.by}` : ''}。恢复会覆盖当前计划（当前版本会保留为新的“上一版”）。`
+          : '还没有上一版可恢复：每次“保存”都会把保存前的版本留在 Home Assistant 里。')),
       section('Default camera',
         row(bind('Azimuth, °', number(1), { ...prop(doc.camera, 'azimuth', 34), parse: parseNum }),
           bind('Elevation, °', number(1), { ...prop(doc.camera, 'elevation', 47), parse: parseNum })),
@@ -1677,7 +1751,8 @@ export async function bootEditor(root, options = {}) {
         bind('Name', text(), prop(item, 'name', '')),
         // house3d: a rectangle can be part of another room (an L-shaped room): no wall between them
         bind('Part of room', choice([['', '— its own room —'],
-          ...doc.rooms.filter((r) => r !== item && !r.partOf && r.id !== item.id).map((r) => [r.id, r.name || r.id])]), {
+          ...doc.rooms.filter((r) => r !== item && !r.partOf && r.id !== item.id
+            && (r.level ?? firstLevel()) === (item.level ?? firstLevel())).map((r) => [r.id, r.name || r.id])]), {
           get: () => item.partOf || '',
           set: (v) => { if (v) item.partOf = v; else delete item.partOf; },
           event: 'change',
@@ -2043,13 +2118,50 @@ export async function bootEditor(root, options = {}) {
       return;
     }
     try {
-      await call('savePlan', { config: doc });
+      const result = await call('savePlan', { config: doc, base: baseCanon });
+      lastSnapshotKey = null; // saving ends a coalesced undo step
+      baseCanon = canon(doc);
+      planMeta = { saved: result?.saved || new Date().toISOString(), by: result?.by || null, hasPrevious: true };
+      clearDraft();
       dirty = false;
       validate();
       haptic('success');
       toast(canCommand() ? 'Saved to Home Assistant' : isPhone ? 'Saved' : 'Saved — the menu bar panel now shows this home');
     } catch (e) {
-      toast(e.message, true);
+      if (e?.name === 'PlanConflictError') showConflict(e);
+      else toast(e.message, true);
+    }
+  }
+
+  // A save refused because the stored plan changed: offer reload (keeps HA's copy) or overwrite.
+  let conflictBar = null;
+  function showConflict() {
+    if (conflictBar) return;
+    const bar = h('div.draft-bar.conflict',
+      h('span.draft-text', '计划已在别处修改；当前修改尚未写入。'),
+      h('button.btn', { onclick: () => location.reload() }, '重新载入'),
+      h('button.btn.primary', { onclick: () => { bar.remove(); conflictBar = null; saveOverwrite(); } }, '仍要覆盖'));
+    conflictBar = bar;
+    root.appendChild(bar);
+    haptic('error');
+  }
+
+  async function saveOverwrite() {
+    flushTyping();
+    validate();
+    if (!valid) return;
+    try {
+      await call('savePlan', { config: doc, base: null });
+      lastSnapshotKey = null;
+      baseCanon = canon(doc);
+      planMeta = { saved: new Date().toISOString(), by: null, hasPrevious: true };
+      clearDraft();
+      dirty = false;
+      validate();
+      toast('已覆盖保存');
+    } catch (e) {
+      if (e?.name === 'PlanConflictError') showConflict();
+      else toast(e.message, true);
     }
   }
 
@@ -2146,12 +2258,28 @@ export async function bootEditor(root, options = {}) {
       if (!targets.length) return;
       ev.preventDefault();
       const stepSize = ev.shiftKey ? 0.5 : 0.05;
+      const dx = ev.key === 'ArrowLeft' ? -stepSize : ev.key === 'ArrowRight' ? stepSize : 0;
+      const dz = ev.key === 'ArrowUp' ? -stepSize : ev.key === 'ArrowDown' ? stepSize : 0;
       snapshot(`nudge${sel.kind}${sel.index}`);
-      for (const target of targets) {
-        if (ev.key === 'ArrowLeft') target[0] = fix(target[0] - stepSize);
-        if (ev.key === 'ArrowRight') target[0] = fix(target[0] + stepSize);
-        if (ev.key === 'ArrowUp') target[1] = fix(target[1] - stepSize);
-        if (ev.key === 'ArrowDown') target[1] = fix(target[1] + stepSize);
+      if (sel.kind === 'room' && item.rect) {
+        // Same as dragging the room: everything standing inside (and its doors/windows) travels with it.
+        const [x, z, w, d] = item.rect;
+        const inside = ([px, pz]) => px >= x - 1e-6 && px <= x + w + 1e-6 && pz >= z - 1e-6 && pz <= z + d + 1e-6;
+        item.rect[0] = fix(x + dx);
+        item.rect[1] = fix(z + dz);
+        for (const l of doc.lights) if (l.room === item.id) l.pos = [fix(l.pos[0] + dx), fix(l.pos[1] + dz)];
+        for (const a of doc.acs) if (a.room === item.id) a.pos = [fix(a.pos[0] + dx), fix(a.pos[1] + dz)];
+        for (const f of doc.furniture) if (Array.isArray(f.pos) && here('furniture', f) && inside(f.pos)) f.pos = [fix(f.pos[0] + dx), fix(f.pos[1] + dz)];
+        for (const o of doc.openings) {
+          if (!here('opening', o) || !inside(o.from) || !inside(o.to)) continue;
+          o.from = [fix(o.from[0] + dx), fix(o.from[1] + dz)];
+          o.to = [fix(o.to[0] + dx), fix(o.to[1] + dz)];
+        }
+      } else {
+        for (const target of targets) {
+          target[0] = fix(target[0] + dx);
+          target[1] = fix(target[1] + dz);
+        }
       }
       touch();
     }
@@ -2465,6 +2593,13 @@ export async function bootEditor(root, options = {}) {
     validate();
     toast(`Updated from ${from || 'your other device'}`);
   };
+
+  flushDraft = () => { if (dirty) writeDraft(); };
+  const draft = readDraft();
+  if (draft?.doc) {
+    if (canon(draft.doc) === baseCanon) clearDraft(); // identical to the stored plan: nothing to recover
+    else showDraftBar(draft);
+  }
 
   window.__editor = { get doc() { return doc; }, select, tuya, links, phone };
   post('ready');

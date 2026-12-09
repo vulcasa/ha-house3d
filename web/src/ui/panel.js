@@ -132,13 +132,16 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     onclick: () => { haptic('tick'); world?.resetView(); },
   }, icon('fit', 15, 2));
 
+  // House Assistant unreachable: say so, instead of showing the last snapshot as if it were live.
+  const offlineEl = h('div.offline-bar', { hidden: true },
+    h('span', 'Home Assistant 连接中断 · 显示最后已知状态'), h('span.offline-hint', '重连后自动刷新'));
   const clip = h('div.card-clip',
     h('div.stage', canvas, floors, viewReset),
     h('div.tint'),
     h('header.top',
       h('div.home', h('div.home-text', h('div.home-name', { title: config.name }, config.name), homeSub)), // house3d: no house badge (it did nothing)
       aiBadge, fullBtn, layoutBtn, scanBtn, gear, screenBtn),
-    tooltip, panel, sheet, toastEl, confirmEl, ringEl);
+    tooltip, panel, sheet, toastEl, confirmEl, ringEl, offlineEl);
   const card = h('div.card.booting', h('div.notch'), clip);
   root.replaceChildren(card);
 
@@ -1256,6 +1259,11 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     get room() { return ui.room; },
     setNotch(x) { card.style.setProperty('--notch-x', `${x}px`); },
     setAgentLive(live) { aiBadge.hidden = !live; },
+    /** house3d: Home Assistant went away (or came back): a bar instead of a silent frozen picture. */
+    setOffline(off) {
+      offlineEl.hidden = !off;
+      card.classList.toggle('offline', Boolean(off));
+    },
     /** The stage and the controls moved (a Duo folded or opened): the controls settle in place. */
     relayout() {
       card.classList.remove('relayout');
