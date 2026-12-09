@@ -98,6 +98,7 @@ This fork also ships a Chinese interface: it follows the Home Assistant user's l
 Then open House 3D and press the sliders button for the editor. Draw your rooms, add lamps and
 devices, link each to an entity ("Real device"), and press **Save & apply**.
 
+- **HACS / production:** [docs/HACS.zh-CN.md](docs/HACS.zh-CN.md) and the [production checklist](docs/PRODUCTION-TEST.zh-CN.md).
 - **Plan format:** [docs/plan-format.md](docs/plan-format.md). The demo home, [`web/public/plans/demo.json`](web/public/plans/demo.json), is a full example, and `tools/check_plan.py` checks a plan for furniture in walls, overlaps and blocked doors.
 - **Develop:** `cd web && npm ci && npm run dev`. The demo runs with `npm run dev:demo`, and `npm run build:demo` builds the static site in `dist-demo/`.
 
