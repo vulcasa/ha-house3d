@@ -24,6 +24,11 @@ const TEMP_GRADIENT = 'linear-gradient(90deg, #2f7df6 0%, #58b4f5 34%, #f3e2c0 6
 const DIM_GRADIENT = 'linear-gradient(90deg, #4a4f5e 0%, #b9a98c 45%, #ffe2b0 100%)';
 const KELVIN_GRADIENT = 'linear-gradient(90deg, #ff9438 0%, #ffbd7a 30%, #ffe2c2 62%, #dfe9ff 100%)';
 
+// Default floor names are UI defaults, not user data: translate only those, never a name the
+// user typed (a floor literally named "Home" must stay "Home").
+const DEFAULT_FLOOR_NAMES = new Set(['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Basement']);
+const floorText = (name) => (DEFAULT_FLOOR_NAMES.has(name) ? tr(name) : name);
+
 const NAVY = new THREE.Color('#17274f');
 const tmp = new THREE.Color();
 const css = (c) => `#${c.getHexString()}`;
@@ -124,7 +129,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   const floors = h('div.floors', { role: 'group', 'aria-label': 'Floors', hidden: !multiLevel },
     config.levels.map((l) => {
       const count = h('span.count.zero', '0');
-      const b = h('button.floor', { 'aria-label': l.name, onclick: () => { haptic('tick'); showLevel(l.id); } }, h('span', l.name), count);
+      const b = h('button.floor', { 'aria-label': floorText(l.name), 'i18n': false, onclick: () => { haptic('tick'); showLevel(l.id); } }, h('span', { 'i18n': false }, floorText(l.name)), count);
       floorButtons.set(l.id, { b, count });
       return b;
     }));
@@ -143,7 +148,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     h('div.stage', canvas, floors, viewReset),
     h('div.tint'),
     h('header.top',
-      h('div.home', h('div.home-text', h('div.home-name', { title: config.name }, config.name), homeSub)), // house3d: no house badge (it did nothing)
+      h('div.home', h('div.home-text', h('div.home-name', { title: config.name, 'i18n': false }, config.name), homeSub)), // house3d: no house badge (it did nothing)
       aiBadge, fullBtn, layoutBtn, scanBtn, gear, screenBtn),
     tooltip, panel, sheet, toastEl, confirmEl, ringEl, offlineEl);
   const card = h('div.card.booting', h('div.notch'), clip);
@@ -153,7 +158,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
 
   const sceneButtons = new Map();
   for (const s of config.scenes) {
-    const b = h('button.scene', { onclick: () => { haptic('medium'); store.applyScene(s.id); } }, icon(s.icon, 19), s.name);
+    const b = h('button.scene', { 'i18n': false, onclick: () => { haptic('medium'); store.applyScene(s.id); } }, icon(s.icon, 19), s.name);
     sceneButtons.set(s.id, b);
     scenes.append(b);
   }
@@ -178,7 +183,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   const roomButtons = new Map();
   for (const r of [{ id: 'all', name: 'All' }, ...config.rooms.filter((x) => !x.hidden && x.active !== false)]) {
     const count = h('span.count.zero', '0');
-    const b = h('button.room', { onclick: () => { haptic('tick'); selectRoom(r.id); } }, r.name, count);
+    const b = h('button.room', { 'i18n': false, onclick: () => { haptic('tick'); selectRoom(r.id); } }, r.id === 'all' ? tr('All') : r.name, count);
     roomButtons.set(r.id, { b, count });
     rooms.append(b);
   }
@@ -259,9 +264,9 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     const more = !isPhone
       ? h('button.tile-more', { 'aria-label': tf('{name} settings', { name: cfg.name }), onclick: (e) => { e.stopPropagation(); openSheet({ kind: 'light', id: cfg.id }); } }, icon('sliders', 15))
       : null;
-    const el = h(`div.tile${dimmable ? '.dimmable' : ''}`, { role: 'button', tabindex: 0, 'aria-label': cfg.name },
+    const el = h(`div.tile${dimmable ? '.dimmable' : ''}`, { role: 'button', tabindex: 0, 'aria-label': cfg.name, 'i18n': false },
       h('div.bubble', icon(cfg.plate || cfg.device ? cfg.type : cfg.capabilities.length ? cfg.type : 'plug', 19)),
-      h('div.tile-text', h('div.tile-name', cfg.name), sub),
+      h('div.tile-text', h('div.tile-name', { 'i18n': false }, cfg.name), sub),
       cfg.critical ? h('span.tile-lock', { title: 'Critical: All on/off, scenes and groups leave it alone', 'aria-label': 'Critical' }, icon('lock', 14, 2.2)) : null, // house3d
       more,
       h('div.tile-level'));
@@ -341,9 +346,9 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       const s = state.acs[cfg.id];
       store.setAC(cfg.id, { on: true, target: s.target + d });
     };
-    const el = h('div.tile.ac', { role: 'button', tabindex: 0, 'aria-label': cfg.name, onclick: () => openSheet({ kind: 'ac', id: cfg.id }) },
+    const el = h('div.tile.ac', { role: 'button', tabindex: 0, 'aria-label': cfg.name, 'i18n': false, onclick: () => openSheet({ kind: 'ac', id: cfg.id }) },
       bubble,
-      h('div.tile-text', h('div.tile-name', cfg.name), sub),
+      h('div.tile-text', h('div.tile-name', { 'i18n': false }, cfg.name), sub),
       cfg.critical ? h('span.tile-lock', { title: 'Critical: All on/off, scenes and groups leave it alone', 'aria-label': 'Critical' }, icon('lock', 14, 2.2)) : null, // house3d
       h('div.stepper',
         h('button', { 'aria-label': 'Cooler', onclick: step(-1) }, icon('minus', 15, 2.2)),
@@ -424,11 +429,11 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         if (room.level !== level.id || (ui.room !== 'all' && room.id !== ui.room)) continue;
         const devices = [...tiles.values()].filter((t) => t.cfg.room === room.id);
         if (!devices.length) continue;
-        if (ui.room === 'all') nodes.push(h('div.group-label', room.name));
+        if (ui.room === 'all') nodes.push(h('div.group-label', { 'i18n': false }, room.name));
         devices.filter((t) => t.kind === 'ac').forEach(add);
         devices.filter((t) => t.kind === 'light').forEach(add);
       }
-      if (multiLevel && ui.room === 'all' && nodes.length > before) nodes.splice(before, 0, h('div.level-label', level.name));
+      if (multiLevel && ui.room === 'all' && nodes.length > before) nodes.splice(before, 0, h('div.level-label', { 'i18n': false }, floorText(level.name)));
     }
     if (!nodes.length) nodes.push(h('div.group-label', 'No devices in this room yet'));
     else if (isPhone && config.lights.some((l) => l.capabilities.length && inScope(l))) {
@@ -480,7 +485,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   function sheetHead(name, sub, powerBtn) {
     return h('div.sheet-head',
       h('button.round', { 'aria-label': 'Back', onclick: closeSheet }, icon('back', 19, 2.2)),
-      h('div.sheet-title', h('div.sheet-name', name), sub),
+      h('div.sheet-title', h('div.sheet-name', { 'i18n': false }, name), sub),
       powerBtn);
   }
 
@@ -666,7 +671,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     const refresh = h('button.pill.primary.disp-refresh', {
       onclick: () => { try { window.parent.location.reload(); } catch { location.reload(); } },
     }, icon('rotate', 14), 'Refresh dashboard (load updates)');
-    const nodes = [sheetHead('Display', sub, null),
+    const nodes = [sheetHead(tr('Display'), sub, null),
       h('div.field-label', h('span', 'Layout')), layout.el,
       h('div.field-label', h('span', 'Room on this device')), home.el,
       h('p.timer-note.disp-note', 'The controls open on it and come back to it after 2 minutes without a touch.'),
@@ -771,9 +776,9 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       const choices = lamps.filter((l, i) => lamps.findIndex((m) => m.link.id === l.link.id) === i).map((l) => [l.link.id, l.name]);
       if (!choices.some(([e]) => e === cur)) choices.push([cur, lampName(cur)]);
       if (choices.length <= 4) {
-        targetRow.replaceChildren(h('div.disp-seg', ...choices.map(([e, name]) => h(`button.pill${e === cur ? '.on' : ''}`, { onclick: () => { haptic('tick'); pick(e); } }, name))));
+        targetRow.replaceChildren(h('div.disp-seg', ...choices.map(([e, name]) => h(`button.pill${e === cur ? '.on' : ''}`, { onclick: () => { haptic('tick'); pick(e); }, 'i18n': false }, name))));
       } else {
-        const sel = h('select.media-select', { 'aria-label': 'Light that follows', onchange: () => pick(sel.value) }, ...choices.map(([e, name]) => h('option', { value: e }, name)));
+        const sel = h('select.media-select', { 'aria-label': 'Light that follows', onchange: () => pick(sel.value) }, ...choices.map(([e, name]) => h('option', { value: e, 'i18n': false }, name)));
         sel.value = cur;
         targetRow.replaceChildren(sel);
       }
@@ -1306,7 +1311,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
           onpointerenter: () => hooks.show(g, true),
           onpointerleave: () => { clearTimeout(hold); if (ui.sheet?.id !== g.id) hooks.show(g, false); },
           oncontextmenu: (e) => e.preventDefault(),
-        }, dot, h('span.group-name', g.name), count);
+        }, dot, h('span.group-name', { 'i18n': false }, g.name), count);
         groupUpdaters.push(() => {
           const n = g.members.filter((m) => state.lights[m]?.on).length;
           b.classList.toggle('on', n > 0);
@@ -1336,7 +1341,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
           onclick: (e) => { e.stopPropagation(); close(); run(t); },
           onpointerenter: () => onHover(t),
           onpointerleave: () => onHover(null),
-        }, h('span.ring-icon', icon(t.kind === 'ac' ? (cfg?.type === 'thermostat' ? 'thermo' : 'ac') : cfg?.type || 'bulb', 17)), h('span.ring-name', name));
+        }, h('span.ring-icon', icon(t.kind === 'ac' ? (cfg?.type === 'thermostat' ? 'thermo' : 'ac') : cfg?.type || 'bulb', 17)), h('span.ring-name', { 'i18n': false }, name));
       });
       ringEl.replaceChildren(h('div.ring-dot', { style: { left: `${cx}px`, top: `${cy}px` } }), ...items);
       ringEl.classList.remove('hidden');

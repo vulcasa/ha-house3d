@@ -28,6 +28,8 @@ const TITLES = { room: 'Rooms', light: 'Lights', ac: 'Air conditioners', furnitu
 const FLOOR_FILL = { oak: '#4a3d2e', walnut: '#3c2f28', tile: '#39424b', stone: '#30353c' };
 const WALLS = ['north', 'east', 'south', 'west'];
 const LEVEL_NAMES = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor'];
+const DEFAULT_FLOOR_NAMES = new Set([...LEVEL_NAMES, 'Basement']);
+const floorText = (name) => (DEFAULT_FLOOR_NAMES.has(name) ? tr(name) : name);
 // house3d: plan enum values are shown as words, not as the raw plan ids.
 const TYPE_LABEL = {
   ceiling: 'Ceiling light', pendant: 'Pendant light', spots: 'Spots', floor: 'Floor lamp', table: 'Table lamp',
@@ -546,10 +548,10 @@ export async function bootEditor(root, options = {}) {
     const list = levelList();
     levelBar.replaceChildren(
       ...list.map((l) => h(`button.level-tab${l.id === level ? '.active' : ''}`, {
-        role: 'tab', 'aria-selected': String(l.id === level),
+        role: 'tab', 'aria-selected': String(l.id === level), 'i18n': false,
         title: l.id === level ? tf('{name} · click for its settings', { name: l.name }) : tf('Edit {name}', { name: l.name }),
         onclick: () => { if (l.id === level) select({ kind: 'level', id: l.id }); else setLevel(l.id); },
-      }, l.name, h('span.n', levelRooms(l.id).length))),
+      }, floorText(l.name), h('span.n', levelRooms(l.id).length))),
       h('button.level-add', { title: 'Add a floor', 'aria-label': 'Add a floor', onclick: () => addLevel() }, icon('plus', 14, 2.4), isPhone ? null : 'Floor'));
     if (renderLevels.shown !== level) { // a forced layout on every render otherwise
       renderLevels.shown = level;
@@ -794,7 +796,7 @@ export async function bootEditor(root, options = {}) {
       const active = sel.kind === 'level' && sel.id === l.id;
       nodes.push(h(`div.row.level-row${active ? '.active' : ''}${l.id === level ? '.current' : ''}`, {
         role: 'button', tabindex: 0, onclick: () => { setLevel(l.id); select({ kind: 'level', id: l.id }); },
-      }, icon('layers', 14, 2), h('span.row-name', l.name), h('span.row-sub', tf('{n} rooms', { n: levelRooms(l.id).length })),
+      }, icon('layers', 14, 2), h('span.row-name', { 'i18n': false }, floorText(l.name)), h('span.row-sub', tf('{n} rooms', { n: levelRooms(l.id).length })),
       list.length > 1 ? h('button.del', { title: 'Remove this floor', 'aria-label': tf('Remove {name}', { name: l.name }), onclick: (e) => { e.stopPropagation(); removeLevel(l.id); } }, icon('close', 13, 2.4)) : null));
     }
     for (const kind of Object.keys(KEYS)) {
@@ -808,9 +810,9 @@ export async function bootEditor(root, options = {}) {
         const [name, sub] = rowLabel(kind, item);
         const active = sel.kind === kind && sel.index === index;
         nodes.push(h(`div.row${active ? '.active' : ''}`, { role: 'button', tabindex: 0, onclick: () => select({ kind, index }) },
-          h('span.row-name', name),
+          h('span.row-name', { 'i18n': false }, name),
           isLinked(item) ? h('span.linked', { title: 'Linked to a real device' }, icon('link', 12, 2.2)) : null,
-          h('span.row-sub', sub),
+          h('span.row-sub', { 'i18n': false }, sub),
           item.critical ? h('span.critical', { title: 'Critical: bulk actions leave it alone' }, icon('lock', 12, 2.2)) : null, // house3d
           h('button.del', { title: 'Remove', 'aria-label': tf('Remove {name}', { name }), onclick: (e) => { e.stopPropagation(); remove(kind, index); } }, icon('close', 13, 2.4))));
       });
@@ -1663,9 +1665,9 @@ export async function bootEditor(root, options = {}) {
     const kind = sel.kind;
     const item = sel.index != null ? doc[KEYS[kind]]?.[sel.index] : null;
     const nodes = [];
-    const head = (title, sub) => nodes.push(isPhone
-      ? h('div.insp-head', h('div.insp-titles', h('h2', title), sub ? h('span', sub) : null), phone.headActions())
-      : h('div.insp-head', h('h2', title), sub ? h('span', sub) : null));
+    const head = (title, sub, data = false) => nodes.push(isPhone
+      ? h('div.insp-head', h('div.insp-titles', h('h2', { 'i18n': !data }, title), sub ? h('span', sub) : null), phone.headActions())
+      : h('div.insp-head', h('h2', { 'i18n': !data }, title), sub ? h('span', sub) : null));
 
     if (kind === 'home') {
       head('Home', 'Global settings of this plan');
@@ -1719,7 +1721,7 @@ export async function bootEditor(root, options = {}) {
       const i = list.indexOf(l);
       const rooms = levelRooms(l.id);
       const under = below(l.id);
-      head(l.name, tf('{rooms} rooms · floor {i} of {total}', { rooms: rooms.length, i: i + 1, total: list.length }));
+      head(floorText(l.name), tf('{rooms} rooms · floor {i} of {total}', { rooms: rooms.length, i: i + 1, total: list.length }), true);
       const own = Array.isArray(doc.levels) ? doc.levels.find((x) => x.id === l.id) : null;
       // A home without "levels" gets them as soon as its one floor is named or given a height.
       const editable = () => {
@@ -1782,7 +1784,7 @@ export async function bootEditor(root, options = {}) {
       head('Nothing selected');
       if (isPhone) nodes.push(h('p.note', 'Tap a room, a lamp or anything else on the plan.'));
     } else if (kind === 'room') {
-      head(item.name || item.id, `id: ${item.id}`);
+      head(item.name || item.id, `id: ${item.id}`, true);
       const list = levelList();
       nodes.push(section('Room',
         bind('Name', text(), prop(item, 'name', '')),
@@ -1820,7 +1822,7 @@ export async function bootEditor(root, options = {}) {
         h('p.note', isPhone ? tr('Drag the dots on its corners and sides to resize it. Rooms that share an edge get an interior wall there; add a door or an “open” gap to connect them.')
           : tf('Drag the dots on its corners and sides to resize it; edges snap to other rooms (hold {key} not to). Rooms that share an edge get an interior wall there; add a door or an “open” gap to connect them.', { key: K.alt }))));
     } else if (kind === 'light') {
-      head(item.name || item.id, `id: ${item.id}`);
+      head(item.name || item.id, `id: ${item.id}`, true);
       item.capabilities ||= [];
       const cap = (name) => ({
         get: () => item.capabilities.includes(name),
@@ -1901,7 +1903,7 @@ export async function bootEditor(root, options = {}) {
       followSection(item),
       confirmSection(item));
     } else if (kind === 'ac') {
-      head(item.name || item.id, `id: ${item.id}`);
+      head(item.name || item.id, `id: ${item.id}`, true);
       nodes.push(section(item.type === 'thermostat' ? 'Thermostat' : 'Air conditioner',
         bind('Name', text(), prop(item, 'name', '')),
         bind('Type', choice([['ac', 'Wall air conditioner'], ['thermostat', 'Thermostat (wall screen)']]), {
@@ -1923,7 +1925,7 @@ export async function bootEditor(root, options = {}) {
       confirmSection(item));
     } else if (kind === 'furniture') {
       const stairs = item.type === 'stairs';
-      head(stairs ? 'Stairs' : item.type, stairs ? 'Up to the floor above' : 'Decoration only');
+      head(stairs ? tr('Stairs') : typeLabel(item.type), stairs ? 'Up to the floor above' : 'Decoration only', true);
       nodes.push(section('Furniture',
         bind('Type', choice(FURNITURE_TYPES.map((t) => [t, typeLabel(t)])), { ...prop(item, 'type'), event: 'change' }),
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
@@ -1936,7 +1938,7 @@ export async function bootEditor(root, options = {}) {
         h('p.note', stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
           : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
     } else if (kind === 'opening') {
-      head(item.type || 'door', 'A gap or a window in a wall');
+      head(openingLabel(item.type || 'door'), 'A gap or a window in a wall', true);
       nodes.push(section('Opening',
         bind('Type', choice([['door', 'Door'], ['open', 'Open passage'], ['window', 'Window']]), { ...prop(item, 'type', 'door'), event: 'change' }),
         row(bind('From X', number(), { ...at(item, 'from', 0), parse: parseNum }), bind('From Z', number(), { ...at(item, 'from', 1), parse: parseNum })),
@@ -1948,7 +1950,7 @@ export async function bootEditor(root, options = {}) {
           : tf('Drag it along a wall. To turn it, drag it onto a wall that runs the other way: it snaps to that wall and turns with it (hold {key} not to snap). Drag the dots at its ends to make it wider.', { key: K.alt }))
           + tr(' Windows only show on the far walls; the walls facing the camera are cut away.'))));
     } else if (kind === 'scene') {
-      head(item.name || item.id, `id: ${item.id}`);
+      head(item.name || item.id, `id: ${item.id}`, true);
       item.lights ||= {};
       const rule = (id) => ({
         get: () => (item.lights[id]?.on === true ? 'on' : item.lights[id]?.on === false ? 'off' : ''),
