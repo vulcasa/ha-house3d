@@ -1,0 +1,56 @@
+# House 3D sandbox — seed configuration. Disposable: everything here may be wiped by reset.sh.
+#
+# This file is copied to $HOME/house3d-sandbox/config/configuration.yaml on the first run.
+# It contains no secrets and no long-lived tokens: the owner token is obtained by seed.sh
+# at onboarding time and kept outside git in $HOME/house3d-sandbox/.env.
+#
+# The sandbox is LAN-only. It is never the production Home Assistant, and production is
+# never the test bed (see README.zh-CN.md).
+
+# The standard set of integrations: frontend, API, websocket API, history, logbook,
+# energy, mobile_app, my, ...
+default_config:
+
+# Demo integration: gives lights, switches, climate, media_player, covers, vacuum,
+# weather, sensors and camera entities with no hardware. House 3D's dashboard needs
+# something real to switch, and this is it.
+demo:
+
+# A couple of writable entities so the card has controls that are obviously sandbox-only,
+# and so a plan can point at a light/switch that is not part of the demo set.
+input_boolean:
+  sandbox_lamp:
+    name: Sandbox lamp
+    icon: mdi:lamp
+  sandbox_switch:
+    name: Sandbox switch
+    icon: mdi:toggle-switch
+
+template:
+  - light:
+      - name: "Sandbox lamp"
+        unique_id: sandbox_lamp_light
+        state: "{{ is_state('input_boolean.sandbox_lamp', 'on') }}"
+        turn_on:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.sandbox_lamp
+        turn_off:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.sandbox_lamp
+  - switch:
+      - name: "Sandbox switch"
+        unique_id: sandbox_switch_relay
+        state: "{{ is_state('input_boolean.sandbox_switch', 'on') }}"
+        turn_on:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.sandbox_switch
+        turn_off:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.sandbox_switch
+
+logger:
+  default: info
