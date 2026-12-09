@@ -99,6 +99,7 @@ def update_job(ws, job_id, **fields):
 
 
 STALE_SECONDS = 2 * 60 * 60  # a GPU job takes minutes; two hours means the worker died
+HEARTBEAT_WRITE_SECONDS = 60  # the page warns after three minutes; a write a minute is enough
 
 
 def parse_time(value):
@@ -131,6 +132,26 @@ def reclaim(ws, cfg):
         print(f"job {j['id']}: requeued (the previous worker stalled)", flush=True)
     if changed:
         ws.call({"type": "lovelace/config/save", "url_path": JOBS, "config": cfg})
+    return cfg
+
+
+def heartbeat(ws, cfg):
+    """Tell the scan page that a worker is alive: `worker: {id, at}` in the jobs dashboard.
+
+    Best effort — a dashboard that cannot be written must never stop a scan — and throttled to
+    one write a minute: the page only warns after three minutes idle, so beating every 20 s poll
+    would just add .storage writes (SD-card wear) and dashboard reloads for nothing. The time is
+    local like `created`/`started`, and the browser reads it with the same assumption.
+    """
+    try:
+        prev = cfg.get("worker")
+        last = parse_time(prev.get("at")) if isinstance(prev, dict) else None
+        if last is not None and abs(time.time() - last) < HEARTBEAT_WRITE_SECONDS:
+            return cfg
+        cfg["worker"] = {"id": WORKER, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        ws.call({"type": "lovelace/config/save", "url_path": JOBS, "config": cfg})
+    except Exception as e:
+        print("heartbeat skipped:", e, flush=True)
     return cfg
 
 
@@ -185,6 +206,7 @@ def main(once=False):
             ws = WS()
             cfg = ws.call({"type": "lovelace/config", "url_path": JOBS})
             cfg = reclaim(ws, cfg)
+            cfg = heartbeat(ws, cfg)
             for job in [j for j in cfg.get("jobs", []) if j.get("status") == "queued"]:
                 try:
                     process(ws, job)
