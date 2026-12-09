@@ -82,6 +82,35 @@ function snapToWall([px, pz], parts, openings = []) {
 }
 const WALLS = ['north', 'south', 'east', 'west'];
 
+// house3d: a photo or scan of the real floor plan, drawn under the rooms to trace over. Metres for
+// its place and size (x/z = its top-left corner, w/h = how big it is), and the picture itself is a
+// data URL so it travels inside the plan (and through Home Assistant's config store) with no
+// second file to lose. Optional and additive: a plan written before this has no underlay and draws
+// exactly as before, and any reader that does not know the field ignores it.
+export const UNDERLAY_MAX_BYTES = 1.5 * 1024 * 1024;
+const UNDERLAY_SRC = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i;
+// A data URL is 4/3 of the decoded file plus a short header: bound the string, not the file.
+const UNDERLAY_MAX_CHARS = Math.ceil((UNDERLAY_MAX_BYTES * 4) / 3) + 256;
+
+/** The underlay a plan carries, validated; null when there is none or it cannot be drawn. */
+export function underlayOf(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.src !== 'string') return null;
+  const src = raw.src.trim();
+  if (src.length > UNDERLAY_MAX_CHARS || !UNDERLAY_SRC.test(src)) return null;
+  const x = Number(raw.x);
+  const z = Number(raw.z);
+  const w = Number(raw.w);
+  const h = Number(raw.h);
+  if (![x, z, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
+  const opacity = Number(raw.opacity);
+  return {
+    src, x, z, w, h,
+    opacity: Number.isFinite(opacity) ? Math.min(1, Math.max(0.05, opacity)) : 0.55,
+    hidden: raw.hidden === true,
+    locked: raw.locked === true,
+  };
+}
+
 export class ConfigError extends Error {}
 
 export const LIGHT_KINDS = LIGHT_TYPES;
@@ -141,6 +170,7 @@ const WARNING_TEXT = {
   unknownFloorKind: 'Room "{name}" has an unknown floor "{floor}"; using oak.',
   unknownOpeningType: 'Opening {n} has an unknown type "{type}"; drawing it as a door.',
   unknownAcWall: 'Air conditioner "{name}" has an unknown wall "{wall}"; putting it on the north wall.',
+  underlayIgnored: 'The floor-plan image could not be used (not an image data URL, over 1.5 MB, or missing its size), so it is left out.',
 };
 export function warningText(warning) {
   const key = WARNING_TEXT[warning?.code];
@@ -363,6 +393,14 @@ export function normalize(raw) {
     l.bounds = own.length ? box(own) : all;
   }
 
+  // house3d: the floor-plan image is optional; a broken or oversized one is left out with a warning
+  // so the rest of the plan still opens and stays saveable.
+  let underlay = null;
+  if (raw.underlay != null) {
+    underlay = underlayOf(raw.underlay);
+    if (!underlay) warn('underlayIgnored', {});
+  }
+
   return {
     name: raw.name || 'Home',
     wallHeight,
@@ -370,6 +408,7 @@ export function normalize(raw) {
     camera: { azimuth: raw.camera?.azimuth ?? 34, elevation: raw.camera?.elevation ?? 47 },
     outdoorTemp: raw.outdoorTemp ?? 27,
     north: Number.isFinite(raw.north) ? raw.north : 0, // house3d: true north, ° clockwise from the plan's up
+    underlay,
     levels,
     rooms,
     roomParts,

@@ -614,3 +614,19 @@ html.ios.mode-editor body { background: var(--bg); }
 .draft-bar .draft-text { font-size: 12.5px; color: rgba(222, 230, 247, 0.72); }
 .draft-bar .btn { white-space: nowrap; }
 .draft-bar.conflict { border-color: rgba(255, 176, 120, 0.35); }
+
+/* house3d: an imported floor-plan image under the rooms. It is never in the way: no pointer
+   events, so a click lands on the plan (or the room over it). */
+.p-underlay, .p-underlay image { pointer-events: none; }
+.plan.calibrating { cursor: crosshair; }
+.p-calibrate { pointer-events: none; }
+.p-calibrate line { stroke: #6aa6ff; stroke-width: 2px; vector-effect: non-scaling-stroke; stroke-dasharray: 6 4; }
+.p-cal-dot { fill: #6aa6ff; stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.p-cal-hit { fill: transparent; }
+.underlay-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.underlay-thumb { flex: none; width: 76px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: #0a0e1a; }
+.underlay-head div { min-width: 0; }
+.underlay-head b { display: block; font-size: 12.5px; }
+.underlay-head span { display: block; margin-top: 2px; font-size: 11px; color: var(--faint); }
+.dist-input { width: 88px; height: 32px; padding: 0 8px; border-radius: 9px; font: inherit; font-size: 13px; color: var(--text); background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); }
+.editor.phone .dist-input { height: 44px; font-size: 16px; }

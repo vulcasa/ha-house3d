@@ -838,6 +838,36 @@ const ZH = {
   "Optional. A device with no smart chip of its own (a plain lamp, a fan, a washer, a fridge) can sit behind a smart plug or a switch either way: link it straight to the plug under “Real device” (its tile and a tap switch the plug), or add an Outlet / Switch item and pick it here (a tap then highlights it). With neither, it is only drawn.": "可选。自身没有智能芯片的设备（普通灯、风扇、洗衣机、冰箱）可以有两种接法：直接在“真实设备”中连接到智能插座（它的卡片和点击都会切换插座），或者添加一个插座 / 开关对象并在这里选择（点击时会高亮它）。两者都没有时，只绘制不控制。",
   'A scene': '场景',
 
+  // --- M5.3: floor-plan image, room area, copying across floors, multi-select ---
+  'Floor-plan image': '楼层平面图照片',
+  'Import image': '导入图片',
+  'Import a photo or scan of your floor plan: it is drawn under the rooms so you can trace over it. It is stored inside the plan (JPEG, up to 1.5 MB).': '导入户型图的照片或扫描件：它会画在房间下方，方便照着描。图片保存在户型里（JPEG，最大 1.5 MB）。',
+  'Opacity, %': '不透明度（%）',
+  'Show the image': '显示图片',
+  'Lock the image (no importing, fitting or calibrating)': '锁定图片（不能导入、适应或定标）',
+  'Fit to floor': '适应楼层',
+  'Two-point scale': '两点定标',
+  'Replace image': '更换图片',
+  'Remove the image': '删除图片',
+  'Two-point scale: click both ends of a wall you know, then type its real length. The image is scaled around the first point, so rooms you already drew stay put.': '两点定标：点击一面已知墙的两端，再输入它的真实长度。图片会以第一个点为基准缩放，已经画好的房间不会移动。',
+  'Choose an image file': '请选择图片文件',
+  'The image is too large to store (over {size}); try a smaller one': '图片太大，无法保存（超过 {size}）；请换一张更小的。',
+  'Image added ({size}) — set its scale with two points': '图片已添加（{size}）— 用两点定标设置比例',
+  'That file is not an image': '该文件不是图片',
+  'Unlock the image first': '请先解锁图片',
+  'Floor-plan image removed': '已删除楼层平面图',
+  'Draw a room (or copy one) first': '请先画一个房间（或复制一个）',
+  'Image fitted to {name}': '图片已适应{name}',
+  'Click two points on the image ({n}/2)': '在图片上点击两个点（{n}/2）',
+  'How far apart are those two points in real life?': '这两点在现实中相距多远？',
+  'Real distance, m': '实际距离（米）',
+  'Click two points on the image (both ends of a wall)': '点击图片上的两个点（一面墙的两端）',
+  'Enter the real distance, in metres': '请输入实际距离（米）',
+  'Image scaled to {w} × {h} m': '图片已缩放到 {w} × {h} 米',
+  '{w} × {h} m': '{w} × {h} 米',
+  '{size} stored in the plan': '保存于户型中：{size}',
+  'The floor-plan image could not be used (not an image data URL, over 1.5 MB, or missing its size), so it is left out.': '楼层平面图无法使用（不是图片 data URL、超过 1.5 MB，或缺少尺寸），已忽略。',
+
 };
 
 const DICTS = { zh: ZH };
