@@ -72,7 +72,7 @@ path → refused; a corrupt plan → one click from the previous version.
 | M2.5 | Per-floor visibility: hide furniture below the shown floor; build group zones lazily per level and cache | ✅ | [`world.js`](../web/src/three/world.js#L181-L186), [`world.js`](../web/src/three/world.js#L1203-L1210) | 1 d |
 | M2.6 | Render targets: allocate the crossfade target lazily, add hysteresis (sharpen after ~300 ms still, soften after 2 moving frames) | ✅ | [`glow.js`](../web/src/three/glow.js) allocates two full-size depth targets | 1 d |
 | M2.7 | Startup cost: pre-filter automatic-timer discovery by linked device, cache configs, cap concurrency (currently every automation's config, every 10 min) | ✅ | [`timers.js`](../web/src/timers.js) `findTimers` | 0.5 d |
-| M2.8 | Benchmark guard: headless run of `world.bench(4)` on `demo.json`, fail on a draw-call/fps regression | ◻ | benchmark exists, no CI | 1 d |
+| M2.8 | Benchmark guard: a real-device run of `world.bench(4)` recorded per release (headless rAF is throttled — a 3 s headless run gave 8 frames — so an fps gate in CI would be noise) | ◻ | benchmark recorded on the wall tablet per release; draw calls compared | 1 d |
 | M2.9 | State delivery: subscribe to `state_changed` over `hass.connection` (keep the 250 ms poll as fallback for the demo), pause polls while `document.hidden`, resync on return, keep the unsubscribes | ✅ | [`ha.js`](../web/src/ha.js#L223-L259) scans every device 4×/s forever; render stops when hidden but polls do not | 1–2 d |
 
 Exit: with an AC on the page reaches idle; `world.debugState()` (new) exposes `running`, `awake`,
@@ -228,8 +228,9 @@ overruled with one line.
    gained colour or a thermostat at 32 °C now displays what it really is.
 9. **Visual tuning (user request)**: the sun disc sprite was removed (it sat in the sky and
    distracted from the model; the directional light and shadows stay), and lamps were turned down
-   globally: `LAMP_GAIN 0.72`, emissive `0.4 + 0.9·level^0.7` (was `0.8 + 1.7`), bloom strength
-   `0.22` (was `0.34`), bloom threshold `1.02`, tone-mapping exposure `0.94` (was `1.05`). Easy to
+   globally: `LAMP_GAIN 0.85`, emissive `0.65 + 1.25·level^0.7` (was `0.8 + 1.7`), bloom strength
+   `0.30` (was `0.34`), bloom threshold `0.95`, tone-mapping exposure `0.98` (was `1.05`). A first
+   pass (0.72/0.22/0.94) read as too dark once the lamps stopped blooming; this is the middle ground. Easy to
    tweak back in `lights.js` / `world.js`.
 10. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
    A legacy plan that relied on either will now fail validation (with the recovery page / editor

@@ -75,7 +75,7 @@ export class LiteBloom {
    *   strength/threshold as UnrealBloomPass (0.34 / 1.0 match the full path's look);
    *   samples = MSAA of the scene target (0 = none).
    */
-  constructor(renderer, { strength = 0.22 * 0.6 * 1.6, threshold = 1.0, knee = 0.5, samples = 0 } = {}) {
+  constructor(renderer, { strength = 0.3 * 0.6 * 1.6, threshold = 1.0, knee = 0.5, samples = 0 } = {}) {
     this.renderer = renderer;
     this.samples = samples;
     // Two scene targets: after a sharp redraw (dynamic resolution) the other one still holds the

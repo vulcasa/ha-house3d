@@ -46,7 +46,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
   const listen = (type, fn, opts = {}) => canvas.addEventListener(type, fn, { ...opts, signal: listening.signal });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, G.pixelRatio));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.94;
+  renderer.toneMappingExposure = 0.98;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false; // the model is static: shadow maps are rendered once
@@ -398,7 +398,7 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.22, 0.5, 1.02));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.3, 0.5, 0.95));
     composer.addPass(new OutputPass());
     composer.setPixelRatio(renderer.getPixelRatio());
     if (width && height) composer.setSize(width, height);
