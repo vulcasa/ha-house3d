@@ -2,8 +2,8 @@
 
 - **Runs:** Run 1 on 2026-12-09 18:02–18:20 CST, Run 2 on 2026-12-09 18:23–18:29 CST, Run 3 on
   2026-12-09 18:31–18:35 CST, Run 4 on 2026-12-09 18:37–18:40 CST, Run 5 on 2026-12-09
-  18:40–18:48 CST (UTC+8). Runs 1–4 were read-only; Run 5 was allowed to modify the disposable
-  sandbox for items 9–11 and restored it afterwards.
+  18:40–18:48 CST, Run 6 on 2026-12-09 18:50–18:53 CST (UTC+8). Runs 1–4 were read-only; Runs 5–6
+  modified the disposable sandbox for the remaining items and restored it afterwards.
 - **Sandbox:** <http://192.168.2.64:8124/> — Home Assistant **2026.12.1**, container `house3d-ha-sandbox`
   (`18a8f7dff487…`), started `2026-12-09T05:54:45Z`.
 - **Accounts:** `house3d-admin` (owner/admin, `zh-Hans`) and `family` (non-admin, `system-users`).
@@ -13,15 +13,15 @@
   logged in through the real login form in Run 1 and the still-valid session token was reused in Run 2.
 - **Builds:** Run 1 started on `7f98b2e03df6` and ended on `56d48934fd3a` (another agent installed the
   blank-page fix mid-run); Run 2 tested `6b7419738ccc`; Run 3 tested `4536e7536890`; Run 4 tested
-  `2ff2b8c929e0` (resource `/local/house3d/panel.js?v=2ff2b8c929e0`); **Run 5 tested `2ff2b8c929e0`
-  for items 9–11**, including the `7f98b2e03df6` → `2ff2b8c929e0` upgrade cycle. The sandbox has a
-  seeded plan named **"Sandbox Home"** (`house3d_format: 1`).
+  `2ff2b8c929e0`; Run 5 tested `2ff2b8c929e0` for items 9–11; **Run 6 tested `8303785dfa5b`** (resource
+  `/local/house3d/panel.js?v=8303785dfa5b`), which fixes the `panel_custom` name and height. The sandbox
+  has a seeded plan named **"Sandbox Home"** (`house3d_format: 1`).
 
-## Final verdict (after Run 5, build 2ff2b8c929e0)
+## Final verdict (after Run 6, build 8303785dfa5b)
 
 | # | Item | Verdict | Key evidence |
 |---|---|---|---|
-| 1 | Resource registered: one, module | **PASS** | Settings → Dashboards → Resources shows one row `/local/house3d/panel.js?v=2ff2b8c929e0`, type **JavaScript 模块**; `lovelace/resources/list` agrees. |
+| 1 | Resource registered: one, module | **PASS** | Settings → Dashboards → Resources shows one row `/local/house3d/panel.js?v=8303785dfa5b`, type **JavaScript 模块**; `lovelace/resources/list` agrees. |
 | 2 | `/house-3d` shows header + 3D stage | **PASS** | Fresh tab: header `Sandbox Home`, 3D canvas 704×844 (900 px viewport) / 704×757 (813 px) with WebGL; console clean. |
 | 3 | Card fills the panel view (no letterboxing/strip) | **PASS** | Card = view = 1184×844 at 1440×900 and 1184×757 at 1440×813; stage **704×844/757** at x=256; panel **480×780/693** at x=960. All six scenes fit inside 976–1440 (Away at 1369–1440), hit-test to their buttons, and clicking Away activates it; rooms (496 px) and devices (1491 px list) remain reachable. See Run 4. |
 | 4 | Editor overlay opens, covers, plan visible, closes | **PASS** | Overlay 0,0,1440,900, plan 155 shapes, close returns to viewer. |
@@ -29,17 +29,56 @@
 | 6 | Kiosk hides/restores HA sidebar and header | **PASS** | Sidebar 255→0 + `display:none`, header 56→0; restored on second tap. |
 | 7 | Non-admin sees the real plan, cannot save | **PASS** | `family` sees **"Sandbox Home"**, `is_admin: false`; save → `unauthorized`. |
 | 8 | zh-Hans UI Chinese; `?lang=en` English | **PASS** | zh: Chinese UI; en: `appLang=en`, English strings, no Chinese. |
-| 9 | `panel_custom` YAML path | **FAIL** | With the specified `name: house3d`, `/house3d-yaml` loads but contains an undefined `<house3d>` (0×0, no card/canvas). With `name: house3d-panel` the element mounts but is 0 px tall (`ha-panel-custom` has auto height); forcing `height:100%` makes it 1184×900 and the viewer works. Two defects: element name and height. See Run 5. |
+| 9 | `panel_custom` YAML path | **PASS** | Corrected YAML (`name: house3d-panel`, `?v=8303785dfa5b`): `/house3d-yaml` renders `house3d-panel` **1184×813** at 1440×813 (and 1184×900 at 900), stage/canvas **704×813**, plan “Sandbox Home”, Chinese UI, 0 exceptions. YAML reverted; route 404. See Run 6. |
 | 10 | Install → upgrade → reload | **PASS** | `7f98b2e03df6` deployed from backup (resource/build/sha `7f98`; blank as expected), then `2ff2b8c929e0` reinstalled; resource/build/sha `2ff2`, page renders `Sandbox Home`, no stale-chunk errors. |
 | 11 | Corrupt-plan recovery | **PASS** | Corrupt `{version:1, rooms: []}` → fatal page with 恢复上一版 / 以演示户型打开 / 重新载入; clicking 恢复上一版 restored `Sandbox Home` and the viewer rendered. Original store restored. |
 | 12 | Server-side resource/dashboards/configs | **PASS** | Resource matches build; three dashboards/flags; house-3d panel view + `custom:house3d-card`; family reads "Sandbox Home"; scans dashboard `require_admin`. |
 
-**Release status: 11 PASS, 1 FAIL, 0 NOT TESTED.** Everything except the documented `panel_custom`
-YAML path passes: the viewer, layout, overlays, kiosk, non-admin plan, language, server-side setup,
-upgrade cycle and corrupt-plan recovery. The YAML path has two concrete defects (element name and
-height) and is the only remaining release blocker.
+**Release status: 12 PASS, 0 FAIL, 0 NOT TESTED.** All 12 M6.1 items pass: item 9 on `8303785dfa5b`,
+items 10–11 on `2ff2b8c929e0`, and items 1–8 on the builds noted above (the only post-2ff2 change is
+the `panel_custom` sizing fix, and `/house-3d` was re-checked on 8303). The sandbox is restored to the
+valid plan and build.
 
-Items 9–11 were exercised on `2ff2b8c929e0` in Run 5; items 1–8 carry over from Runs 2–4.
+Item 9 was re-verified on `8303785dfa5b` in Run 6; items 10–11 were exercised on `2ff2b8c929e0` in
+Run 5; items 1–8 carry over from Runs 2–4 (the Run 6 change is the `panel_custom` sizing fix).
+
+## Run 6 (item 9, build 8303785dfa5b)
+
+- **When:** 2026-12-09 18:50–18:53 CST.
+- **HA:** 2026.12.1; **build:** `8303785dfa5b`; resource `?v=8303785dfa5b`; plan “Sandbox Home”.
+- **Backups before changes:** `~/house3d-sandbox/configuration.yaml.bak-m6-run6`,
+  `~/house3d-sandbox/www-house3d-8303785dfa5b.tar`, `~/house3d-sandbox/house3d-data-run6-before.json`,
+  `~/house3d-sandbox/storage-lovelace-run6-before.tar`.
+- **Console:** quality info only, **0 exceptions, 0 failed requests**.
+
+### Item 9 — PASS
+
+Added the corrected YAML (`name: house3d-panel`, `url_path: house3d-yaml`,
+`module_url: /local/house3d/panel.js?v=8303785dfa5b`, `embed_iframe: false`, `require_admin: false`)
+and restarted. `/house3d-yaml` renders the panel with `hass`:
+
+| Check | 1440×813 | 1440×900 |
+|---|---|---|
+| `ha-panel-custom` | 1184×**813** | 1184×**900** |
+| `house3d-panel` | 1184×**813** | 1184×**900** |
+| `.card` | 1184×813 | 1184×900 |
+| stage / canvas | **704×813** | **704×900** |
+| header | 43 px, `Sandbox Home / 0 / 13 盏灯亮着` | same |
+
+The Chinese viewer text is present, WebGL is true, and the console has no exceptions. Screenshots:
+`09-run6-yaml-panel.png`, `09-run6-yaml-panel-900.png`.
+
+Then `configuration.yaml` was restored byte-for-byte from the backup, HA restarted, and
+`/house3d-yaml` returns **404** while `/house-3d` returns **200**. `hass.panels` contains no
+`house3d-yaml` entry (among House 3D entries only `house3d-data` / `house3d-scans` remain).
+
+### Sandbox state left behind
+
+- Build/resource **`8303785dfa5b`** (`build.txt` and `panel.js` sha both `8303785dfa5b`).
+- `configuration.yaml` sha256 identical to `configuration.yaml.bak-m6-run6` (no `panel_custom`).
+- `house3d-data` = “Sandbox Home” (6 rooms, `house3d_plan_prev` null, `saved` 10:23:18Z / `sandbox-seed`).
+- `/house-3d` renders 1184×844, stage 704×844, panel 480×780, no console errors; HA log 0 ERROR.
+- Backups remain in `~/house3d-sandbox/`.
 
 ## Run 5 (items 9–11, build 2ff2b8c929e0)
 
@@ -319,29 +358,17 @@ Uncaught (in promise) TypeError: Cannot read properties of null (reading 'replac
 `/tmp/m6-shots/02-blank-7f98b2e03df6.png`, captured by replaying the sandbox's own
 `/config/www/house3d.backup-7f98b2e03df6` through CDP request interception.
 
-## Remaining issues (after Run 5)
+## Remaining issues (after Run 6)
 
-1. **`panel_custom` YAML path (item 9).** The documented `name: house3d` creates an undefined
-   `<house3d>` element (blank page), and even with the correct element name (`house3d-panel`) the panel
-   is 0 px tall inside HA's `ha-panel-custom` wrapper. Fix both: register `<house3d>` (or document
-   `name: house3d-panel`) and give the custom panel `min-height:100vh` (or style the wrapper).
-2. No other known defect: items 10 (upgrade cycle) and 11 (corrupt-plan recovery) pass, and the sandbox
-   is restored to build `2ff2b8c929e0` with the valid plan.
+No known defects: all 12 M6.1 items pass on `8303785dfa5b`. One platform caveat remains: HA 2026.12.1
+does not enforce `require_admin` on the `lovelace/config` websocket *read* (only the frontend and
+writes), so `house3d-scans` read protection relies on the dashboard flag being honored by the UI. This
+is HA behavior, not a House 3D regression.
 
-The blank page, 440 px letterboxing, the clipped panel, the 224 px panel/scenes clipping, `?lang=en`,
-the missing real plan, and the upgrade/corrupt-plan checks are **fixed or passing**. Only item 9
-remains.
+## What the lead should do before release
 
-## What the lead should fix before release
-
-1. **Fix the `panel_custom` path (item 9):**
-   - the YAML `name` must match a registered element — either add
-     `customElements.define('house3d', House3DPanel)` (plus `house3d` in the CSS selector) or change the
-     docs/example to `name: house3d-panel`; and
-   - make the custom panel fill HA's wrapper: `house3d-panel { min-height: 100vh; }` (or set
-     `height:100%` on `ha-panel-custom`), since that wrapper has `height: auto` and the current
-     `height:100%` resolves to 0.
-2. **Re-run item 9** after the fix; items 1–8, 10 and 11 need no rework.
+Nothing from M6.1. All 12 items pass on `8303785dfa5b`; proceed with the M6.2 production rollout
+(read-only checks, backup and documented rollback).
 
 ## Notes and minor observations
 
@@ -352,15 +379,24 @@ remains.
 - `?lang=en` now wins over `hass.language`; plan/room names stay as user data in both languages.
 - `house-3d` is a panel view with `custom:house3d-card`; `house3d-data` and `house3d-scans` are storage
   dashboards with no views (used as key/value stores), as designed.
-- The resource URL and `build.txt` match at the end of Run 5 (`2ff2b8c929e0`). Install first, then
+- The resource URL and `build.txt` match at the end of Run 6 (`8303785dfa5b`). Install first, then
   `setup_dashboard.py`, as documented.
-- Run 5 left the sandbox clean: `configuration.yaml` identical to `.bak-m6`, build/resource `2ff2`,
-  plan “Sandbox Home” with no previous copy, `/house3d-yaml` 404, HA log 0 ERROR lines.
+- Run 6 left the sandbox clean: `configuration.yaml` identical to `.bak-m6-run6` (no `panel_custom`),
+  build/resource `8303`, plan “Sandbox Home” with no previous copy, `/house3d-yaml` 404, HA log 0 ERROR
+  lines.
 - Run 3 confirmed the 960/224 layout; Run 4 confirms the corrected card-width layout: at 1440×813
   card 1184×757, stage 704×757, panel 480×693 at x=960; at 1440×900 card 1184×844, stage 704×844,
   panel 480×780. The scenes row is 976–1440 with all six scenes visible.
 
 ## Evidence
+
+Run 6 screenshots:
+
+| Path | What |
+|---|---|
+| `/tmp/m6-shots/09-run6-yaml-panel.png` | corrected YAML at 1440×813: panel 1184×813, stage 704×813 |
+| `/tmp/m6-shots/09-run6-yaml-panel-900.png` | same at 1440×900: panel 1184×900, stage 704×900 |
+| `/tmp/m6-shots/09-run6-final-house3d.png` | restored `/house-3d` on 8303785dfa5b |
 
 Run 5 screenshots:
 
@@ -412,7 +448,8 @@ Run 1 screenshots: `/tmp/m6-shots/01-resources.png`, `02-blank-7f98b2e03df6.png`
 `02-house-3d-viewer.png`, `03-card-size.png`, `04-editor-overlay.png`, `05-scan-overlay.png`,
 `06-kiosk-on.png`, `06-kiosk-off.png`, `07-family-viewer.png`, `08-zh-Hans.png`, `08-en.png`.
 
-Machine-readable captures: `/tmp/m6-shots/evidence/` — Run 5 (`run5-item9-name-house3d.json`,
+Machine-readable captures: `/tmp/m6-shots/evidence/` — Run 6 (`run6-item9.json`, `run6-final.json`,
+`run6-final-ws.json`, `house3d-data-run6-before.json`), Run 5 (`run5-item9-name-house3d.json`,
 `run5-item9.json`, `run5-item10-old.json`, `run5-item10-new.json`, `run5-item11-verify.json`,
 `run5-after-restore-ws.json`, `run5-final.json`, `run5-final-ws.json`, `house3d-data-before.json`),
 Run 4 (`run4.json`), Run 3 (`run3.json`, `run3-reach.json`,
