@@ -777,6 +777,19 @@ html.ios #app *, html.ios .house3d-overlay * { -webkit-tap-highlight-color: tran
    Assistant page behind it is never restyled. */
 house3d-panel, house3d-card { display: block; position: relative; width: 100%; height: 100%; background: var(--bg); }
 house3d-panel > #app, house3d-card > #app { height: 100%; }
+/* house3d: a dashboard card dropped into an ordinary (non-panel) view has no height to fill:
+   height:100% resolves against an auto parent, so the 3D stage would collapse to a strip. Give
+   the card most of the window and let #app grow into it (flex). In a panel view the parent does
+   have a height, so height:100% wins and the full-bleed layout is unchanged. */
+house3d-card {
+  display: flex;
+  flex-direction: column;
+  min-height: min(70vh, 640px);
+}
+house3d-card > #app { flex: 1 1 auto; min-height: 0; }
+/* A short window (a phone in landscape): 70vh leaves the stage too small, so use the height of a
+   panel view instead — the window minus Home Assistant's toolbar. */
+@media (max-height: 560px) { house3d-card { min-height: calc(100vh - 64px); } }
 .house3d-overlay { position: fixed; inset: 0; z-index: 2147483000; background: var(--bg); overflow: hidden; }
 html.ios #app { padding: 0; place-items: stretch; }
 html.ios .card {

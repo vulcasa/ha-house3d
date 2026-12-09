@@ -24,7 +24,57 @@ Home Assistant 会把实时的 `hass` 对象作为属性赋给元素，并在每
 所以不会重排 Home Assistant 自己的页面。
 
 编辑器和拍照扫描页改为**覆盖层**（`position: fixed`）打开，关闭时移除覆盖层并恢复 3D 渲染，
-整个过程不再导航离开 HA 页面。独立页面模式（`index.html?mode=editor`）仍然保留，方便开发。
+整个过程不再导航离开 HA 页面。两个模块的 `bootEditor()` / `bootScan()` 都返回一个 `dispose()`，
+`panel-entry.js` 在移除覆盖层**之前**（以及面板元素的 `disconnectedCallback` 里）调用它：清掉本次
+打开创建的定时器、`setInterval`、`requestAnimationFrame`、window/document 监听、`ResizeObserver`、
+未上传完的照片引用，并释放编辑器预览的 3D 世界。模块级、随页面生命周期存在的监听（例如
+`editor.js` 里唯一的 `pagehide`）不受影响，反复打开/关闭不会累积。
+
+独立页面模式（`index.html?mode=editor`）仍然保留，方便开发。
+
+### 卡片尺寸规则
+
+| 场景 | 行为 |
+|---|---|
+| `<house3d-panel>`（侧栏面板） | 始终 `height: 100%`，铺满 Home Assistant 给的面板区域 |
+| `<house3d-card>` 在 **panel 视图**里 | 父容器有确定高度，`height: 100%` 生效，全幅铺满（`setup_dashboard.py` 默认就是这种） |
+| `<house3d-card>` 在**普通卡片视图**（网格 / masonry）里 | 父容器高度为 auto，`height: 100%` 退化为内容高度；卡片改用 `min-height: min(70vh, 640px)` 作为舞台高度 |
+
+`@media (max-height: 560px)`（手机横屏等矮窗口）时改用 `min-height: calc(100vh - 64px)`，即
+「窗口高度减去 HA 顶栏」，避免 70vh 在横屏下把 3D 舞台压得太小。`70vh` 和这个矮窗口回退值都
+不超过 panel 视图分到的高度（约 85–90vh），所以 panel 视图的全幅布局不受影响。另外
+`house3d-card` 内部用 flex 让 `#app` 长到最小高度，所以旧版“普通卡片里 3D 只剩一条”的情况不会再
+出现——不再强制要求 `layout: panel`。
+
+### 模块地址契约（`panel.js` + `?v=<build>`）
+
+Home Assistant 把 `panel.js` 当作**前端资源（frontend resource）**加载，不是一个 HTML 页面，所以
+下面几条是这个 fork 的安装契约：
+
+1. **文件名稳定**：`web/vite.config.js` 固定输出 `dist/panel.js`（其余代码在 `dist/assets/<name>-<hash>.js`）。
+   资源 URL 永远是 `.../panel.js`，升级不会换路径，HA 里不需要重建资源。
+2. **`?v=<build>` 来自 `dist/build.txt`**：`tools/install.sh` 构建后写 `web/dist/build.txt`
+   （`panel.js` 的 sha256 前 12 位），再把 `dist/` 拷到 HA 的 `/config/www/house3d/`
+   （`build.txt` 一起过去）。Home Assistant 对 `/local` 有 31 天浏览器
+   缓存，只有 query 变化才会重新抓取；`setup_dashboard.py` 读 `dist/build.txt` 拼出
+   `/local/house3d/panel.js?v=<build>`，不会退回 `?v=1`（拿不到 build 号就直接报错退出）。
+3. **资源类型必须是 `module`**：`panel.js` 是 ES module（动态 `import()` 编辑器/扫描页）。用
+   `lovelace/resources/create` 时传 `res_type: "module"`；写成 `js` 会在动态 import 处报错。
+4. **每个 HA 实例只注册一条**：`setup_dashboard.py` 按去掉 query 的路径查找已有资源并**原地更新**
+   URL，不会重复创建。手动在「设置 → 仪表盘 → 资源」里添加时也只加一条
+   `/local/house3d/panel.js?v=<build>`；同一个模块被不同 `?v=` 加载两次会执行两遍。
+5. **升级流程固定两条命令**：
+   ```sh
+   tools/install.sh root@homeassistant.local:/config/www/house3d   # 拷贝 dist + 写 build.txt
+   HASS_URL=... HASS_TOKEN=... python3 tools/setup_dashboard.py    # 更新 ?v= 与 dashboard
+   ```
+   先 `install.sh` 再 `setup_dashboard.py`，顺序反了会把旧的 build 号写进资源 URL。
+6. **`panel_custom` 的 YAML 方案**（见下）不走资源注册，但 `module_url` 同样建议带 `?v=`：
+   ```yaml
+   module_url: /local/house3d/panel.js?v=<build>
+   ```
+   否则 HA 页面在 31 天缓存内可能一直用旧构建。`panel_custom` 只注册 `<house3d-panel>` 到侧栏，
+   不会自动创建仪表盘；仪表盘卡片仍需 `setup_dashboard.py` 或手写 `custom:house3d-card`。
 
 ### 安装
 
@@ -76,8 +126,8 @@ panel_custom:
 |---|---|
 | 编辑器文案覆盖 | 主要界面已翻译；少数深层提示（Tuya 登录细节、部分校验报错）仍是英文，继续补 `i18n.js` 即可 |
 | 浅色主题 | 界面仍是作者设定的深色；跟 `hass.themes.darkMode` 走是 M3 的可选项 |
-| 缓存 | `panel.js` 是稳定文件名，靠 `?v=` 更新；`setup_dashboard.py` 每次安装后必须重跑 |
-| 卡片尺寸 | 卡片铺满仪表盘 panel 视图；若放进普通卡片网格，需要用 `layout: panel` 或给它足够高度 |
+| 缓存 | `panel.js` 是稳定文件名，靠 `?v=` 更新（见上面的「模块地址契约」）；`setup_dashboard.py` 每次安装后必须重跑 |
+| 卡片尺寸 | panel 视图里 `height:100%` 铺满；普通卡片视图退化为 `min(70vh, 640px)`（详见「卡片尺寸规则」），不再需要 `layout: panel` |
 | 旧 iframe 路径 | `index.html?v=` 仍可用，便于回退与对照 |
 | 测试 | 目前只有构建 + `check_plan.py` 的 CI；面板/编辑器的自动化测试见路线图 M0/M3 |
 

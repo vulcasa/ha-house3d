@@ -55,6 +55,9 @@ async function shrink(file) {
 
 export async function bootScan(root, options = {}) {
   const hass = getHass();
+  // house3d: closing the overlay gives all of this back (panel-entry calls the dispose() below).
+  let disposed = false;
+  const abort = new AbortController();   // cancels an upload that is still running when the page closes
   const raw = await loadRawConfig().catch(() => null);
   const rooms = (raw?.rooms || []).filter((r) => !r.partOf && !r.hidden);
   const photos = []; // { file, url }
@@ -95,23 +98,25 @@ export async function bootScan(root, options = {}) {
   }
 
   async function upload() {
-    if (busy || !hass) return;
+    if (busy || !hass || disposed) return;
     if (!hass.user?.is_admin) { status.textContent = 'Only a Home Assistant admin can upload scans.'; return; }
     busy = true; render();
     const id = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
     const files = [];
     try {
       for (let i = 0; i < photos.length; i++) {
+        if (disposed) return;
         status.textContent = `Uploading ${i + 1} of ${photos.length}…`;
         const { blob, name } = await shrink(photos[i].file);
         const fname = `${id}__${roomSel.value}__${String(i + 1).padStart(2, '0')}__${name}`.replace(/[^\w.\-]+/g, '_');
         const form = new FormData();
         form.append('media_content_id', `media-source://media_source/local/${MEDIA_DIR}`);
         form.append('file', new File([blob], fname, { type: blob.type || 'image/jpeg' }));
-        const r = await hass.fetchWithAuth('/api/media_source/local_source/upload', { method: 'POST', body: form });
+        const r = await hass.fetchWithAuth('/api/media_source/local_source/upload', { method: 'POST', body: form, signal: abort.signal });
         if (!r.ok) throw new Error(`upload failed (HTTP ${r.status}): ${(await r.text()).slice(0, 120)}`);
         files.push(fname);
       }
+      if (disposed) return;
       status.textContent = 'Queuing the scan…';
       await writeJobs(hass, (jobs) => [...jobs.slice(-19), {
         id, room: roomSel.value, files, status: 'queued', created: new Date().toISOString(), by: hass.user?.name || null,
@@ -127,7 +132,7 @@ export async function bootScan(root, options = {}) {
   }
 
   async function refreshJobs() {
-    if (!hass) return;
+    if (!hass || disposed) return;
     const { jobs } = await readJobs(hass);
     const name = (id) => rooms.find((r) => r.id === id)?.name || id;
     jobsBox.replaceChildren(...[...jobs].reverse().slice(0, 6).map((j) => h('div.scan-job',
@@ -158,5 +163,18 @@ export async function bootScan(root, options = {}) {
       h('button.btn.link', { onclick: refreshJobs }, icon('rotate', 13), 'Refresh'))));
   render();
   refreshJobs();
-  setInterval(refreshJobs, 15000);
+  const jobTimer = setInterval(refreshJobs, 15000);
+
+  // house3d: the job poll and any URL.createObjectURL() photos are the page's to give back; the
+  // inputs and buttons live under root and go with the overlay.
+  return function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clearInterval(jobTimer);
+    try { abort.abort(); } catch { /* already finished */ }
+    for (const p of photos) { try { URL.revokeObjectURL(p.url); } catch { /* already revoked */ } }
+    photos.length = 0;
+    camera.value = '';
+    gallery.value = '';
+  };
 }

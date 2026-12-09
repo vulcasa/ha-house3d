@@ -104,7 +104,7 @@ the panel and editor.
 | ID | Item | Status | Evidence / notes | Effort |
 |---|---|---|---|---|
 | M4.1 | **Native embedding** — `panel.js` registers `<house3d-card>` and `<house3d-panel>`, HA injects `hass`, editor/scan open as overlays, kiosk is same-document, CSS scoped, `setup_dashboard.py` writes the card + module resource | ✅ | [`panel-entry.js`](../web/src/panel-entry.js), [`setup_dashboard.py`](../tools/setup_dashboard.py), [`PANEL.zh-CN.md`](PANEL.zh-CN.md) | — |
-| M4.2 | Embedding follow-ups: tear down editor/scan window listeners and timers on overlay close (one leak per open); card sizing outside a panel view; document the module-URL contract (the actual HA check is M6) | ▶ | overlay removal currently only disposes the preview world | 1 d |
+| M4.2 | Embedding follow-ups: tear down editor/scan window listeners and timers on overlay close (one leak per open); card sizing outside a panel view; document the module-URL contract (the actual HA check is M6) | ✅ | `bootEditor`/`bootScan` return `dispose()`; `panel-entry.js` calls it before removing the overlay and on `disconnectedCallback` (timers, intervals, rAF, window listeners, `ResizeObserver`s, preview world, in-flight scan uploads). `<house3d-card>` falls back to `min(70vh, 640px)` (and `calc(100vh - 64px)` under `max-height: 560px`) when its parent has no height; panel view unchanged. Module-URL contract in [`PANEL.zh-CN.md`](PANEL.zh-CN.md). The HA-side acceptance stays M6 | 1 d |
 | M4.3 | HACS packaging: `hacs.json`, frontend resource name, release workflow that builds `dist` and attaches it, `?v=<release tag>` | ◻ | today install needs SSH/Samba + a Python token | 2 d |
 | M4.4 | Photo pipeline as an add-on (Dockerfile + `config.yaml`, host network, GPU notes) or a documented compose file | ◻ | "pip install torch, edit env vars, run a worker by hand" | 3 d |
 | M4.5 | Releases: tags, `CHANGELOG.md`, upgrade notes, screenshots; make "did the update work?" answerable | ◻ | version is a build hash | 0.5 d |
@@ -236,6 +236,19 @@ overruled with one line.
    A legacy plan that relied on either will now fail validation (with the recovery page / editor
    message); the editor no longer offers cross-floor parts. This is the one change that can reject
    an existing plan, hence the note.
+10. **Overlay teardown rides on a returned `dispose()`**, not `options.onDispose`: `bootEditor` and
+    `bootScan` return the function and `panel-entry.js` stores it per overlay, so the router owns the
+    lifecycle and there is only one place that can forget to call it. Teardown happens *before* the
+    overlay leaves the DOM, and a disconnect while the module is still loading disposes the late
+    arrival instead of leaking it. Unsaved editor work is still written to the local draft on a
+    disconnect (same behaviour as closing).
+11. **Closing the scan page aborts an upload in progress** rather than finishing it in the
+    background: a half-uploaded room would queue a job the user never confirmed. Files already
+    uploaded stay in the media folder (the worker ignores orphan photos); nothing is queued.
+12. **Card sizing is CSS-only** (`min-height` fallback) instead of a JS "is the parent sized?"
+    probe: no measurement, no resize observer, no layout thrash, and a panel view is decided by the
+    browser (a definite parent height makes `height:100%` win). The fallback is capped at `70vh`
+    so it can never be taller than the panel area it would sit in.
 
 ## Definition of done (personal product line)
 
