@@ -16,6 +16,24 @@
 import css from './style.css?inline';
 import { setLang, currentLang, onLangChange, tr } from './i18n.js';
 
+// The full-bleed layout in style.css is keyed off `html.ios` / `html.split`, which do not exist
+// inside Home Assistant's shadow root. Re-state the essential layout as :host rules for the copy
+// that lives in the shadow tree; the document copy ignores them.
+const EMBEDDED_CSS = `
+:host { display: block; }
+:host #app { padding: 0; place-items: stretch; }
+:host .card {
+  --stage-h: var(--split-start, min(470px, 52%));
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  width: auto; height: auto; border-radius: 0; box-shadow: none;
+}
+:host .card-clip { border-radius: 0; box-shadow: none; }
+:host .notch { display: none; }
+:host .top { padding: calc(var(--safe-top) + 6px) 18px 0 20px; }
+:host .stage::after { height: calc(var(--safe-top) + 96px); }
+`;
+
 function injectStyles(host) {
   // The document copy paints the overlays (they live on document.body) and defines the CSS
   // variables that inherit into the card.
@@ -32,7 +50,7 @@ function injectStyles(host) {
   if (root && root !== document && root.querySelector && !root.querySelector('#house3d-style')) {
     const style = document.createElement('style');
     style.id = 'house3d-style';
-    style.textContent = css;
+    style.textContent = css + EMBEDDED_CSS;
     root.appendChild(style);
   }
 }
