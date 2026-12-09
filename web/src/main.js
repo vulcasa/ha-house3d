@@ -1,4 +1,5 @@
 import { loadRawConfig, normalize, isLinked, warningText } from './config.js';
+import { tr, t as tf } from './i18n.js';
 import { createStore } from './store.js';
 import { createWorld } from './three/world.js';
 import { createPanel } from './ui/panel.js';
@@ -90,9 +91,9 @@ async function boot() {
     config = normalize(structuredClone(raw));
   } catch (error) {
     fatal('Could not open this home', error, [
-      { label: '恢复上一版', run: restoreAndReload },
-      { label: '以演示户型打开', run: async () => { location.search = '?plan=demo'; } },
-      { label: '重新载入', run: async () => location.reload() },
+      { label: 'Restore previous', run: restoreAndReload },
+      { label: 'Open the demo home', run: async () => { location.search = '?plan=demo'; } },
+      { label: 'Reload', run: async () => location.reload() },
     ]);
     return;
   }
@@ -156,14 +157,15 @@ async function boot() {
           if (cfg.dumb) {
             const src = cfg.poweredBy && store.lightCfg.get(cfg.poweredBy);
             if (src) world.highlight(src.id);
-            panel.toast(src ? `${cfg.name} is powered by ${src.name}${isLinked(src) ? '' : ' (a plain switch)'}`
-              : `${cfg.name}: no switch or outlet set for it yet (editor → Powered by)`);
+            panel.toast(src ? tf('{name} is powered by {source}{plain}', {
+              name: cfg.name, source: src.name, plain: isLinked(src) ? '' : tr(' (a plain switch)'),
+            }) : tf('{name}: no switch or outlet set for it yet (editor → Powered by)', { name: cfg.name }));
             return;
           }
           if (cfg.plate && !isLinked(cfg)) {
             world.highlight(cfg.id, 2);
             const powers = config.lights.filter((l) => l.poweredBy === cfg.id).map((l) => l.name);
-            panel.toast(`${cfg.name} is a plain switch${powers.length ? ` for ${powers.join(', ')}` : ''}`);
+            panel.toast(tf('{name} is a plain switch{powers}', { name: cfg.name, powers: powers.length ? tf(' for {names}', { names: powers.join(', ') }) : '' }));
             for (const l of config.lights) if (l.poweredBy === cfg.id) world.highlight(l.id, 2);
             return;
           }

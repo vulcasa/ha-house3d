@@ -4,6 +4,7 @@
 // up here and in the editor for review.
 import './scan.css';
 import { h } from '../ui/dom.js';
+import { tr, t as tf } from '../i18n.js';
 import { icon } from '../ui/icons.js';
 import { loadRawConfig } from '../config.js';
 import { getHass } from '../ha.js';
@@ -90,19 +91,19 @@ export async function bootScan(root, options = {}) {
     grid.replaceChildren(...photos.map((p, i) => h('div.scan-thumb',
       h('img', { src: p.url, alt: '' }),
       h('button.scan-del', { 'aria-label': 'Remove', onclick: () => { URL.revokeObjectURL(p.url); photos.splice(i, 1); render(); } }, icon('close', 12, 2.6)))));
-    count.textContent = photos.length ? `${photos.length} photo${photos.length === 1 ? '' : 's'}` : 'No photos yet';
+    count.textContent = photos.length ? tf('{n} photos', { n: photos.length }) : tr('No photos yet');
     go.disabled = busy || photos.length < 4 || !hass;
   }
 
   async function upload() {
     if (busy || !hass) return;
-    if (!hass.user?.is_admin) { status.textContent = 'Only a Home Assistant admin can upload scans.'; return; }
+    if (!hass.user?.is_admin) { status.textContent = tr('Only a Home Assistant admin can upload scans.'); return; }
     busy = true; render();
     const id = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
     const files = [];
     try {
       for (let i = 0; i < photos.length; i++) {
-        status.textContent = `Uploading ${i + 1} of ${photos.length}…`;
+        status.textContent = tf('Uploading {i} of {n}…', { i: i + 1, n: photos.length });
         const { blob, name } = await shrink(photos[i].file);
         const fname = `${id}__${roomSel.value}__${String(i + 1).padStart(2, '0')}__${name}`.replace(/[^\w.\-]+/g, '_');
         const form = new FormData();
@@ -112,13 +113,13 @@ export async function bootScan(root, options = {}) {
         if (!r.ok) throw new Error(`upload failed (HTTP ${r.status}): ${(await r.text()).slice(0, 120)}`);
         files.push(fname);
       }
-      status.textContent = 'Queuing the scan…';
+      status.textContent = tr('Queuing the scan…');
       await writeJobs(hass, (jobs) => [...jobs.slice(-19), {
         id, room: roomSel.value, files, status: 'queued', created: new Date().toISOString(), by: hass.user?.name || null,
       }]);
       for (const p of photos) URL.revokeObjectURL(p.url);
       photos.length = 0;
-      status.textContent = 'Queued. The PC worker picks it up and builds a proposal; it appears below.';
+      status.textContent = tr('Queued. The PC worker picks it up and builds a proposal; it appears below.');
       refreshJobs();
     } catch (e) {
       status.textContent = `⚠ ${e.message || e}`;
@@ -130,16 +131,17 @@ export async function bootScan(root, options = {}) {
     if (!hass) return;
     const { jobs } = await readJobs(hass);
     const name = (id) => rooms.find((r) => r.id === id)?.name || id;
+    const statusLabel = (status) => tr({ queued: 'Queued', processing: 'Processing', done: 'Done', error: 'Failed' }[status] || status);
     jobsBox.replaceChildren(...[...jobs].reverse().slice(0, 6).map((j) => h('div.scan-job',
-      h('div', h('b', name(j.room)), h('span', ` · ${j.files?.length || 0} photos · ${new Date(j.created).toLocaleString()}`)),
-      h(`span.pill${j.status === 'done' ? '.on' : ''}`, j.status + (j.error ? `: ${j.error}` : '')),
+      h('div', h('b', name(j.room)), h('span', ` · ${tf('{n} photos · {time}', { n: j.files?.length || 0, time: new Date(j.created).toLocaleString() })}`)),
+      h(`span.pill${j.status === 'done' ? '.on' : ''}`, statusLabel(j.status) + (j.error ? `: ${j.error}` : '')),
       j.status === 'done' ? h('button.btn', { onclick: () => {
         if (options.onEdit) { options.onEdit({ proposal: j.id }); return; }
         const u = new URL(location.href);
         u.searchParams.set('mode', 'editor');
         u.searchParams.set('proposal', j.id);
         location.href = u.toString();
-      } }, 'Review in editor') : null)));
+      } }, tr('Review in editor')) : null)));
   }
 
   root.replaceChildren(h('div.scan',

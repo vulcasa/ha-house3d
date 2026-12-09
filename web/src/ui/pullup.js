@@ -6,6 +6,7 @@
 // "sticks"); a second pull down, one that starts with the list already at its top, takes the
 // controls back to half. A mouse wheel does the same: a fresh turn upwards with the list at its top.
 // Two minutes without a touch, the controls go back to half (a wall tablet shows its 3D again).
+import { tr } from '../i18n.js';
 
 const IDLE = 2 * 60 * 1000;
 const FLICK = 0.45;   // px per ms: a swipe this fast decides by its direction alone
@@ -16,7 +17,7 @@ export function createPullUp({ root, card, header, stage, panel, sheet }) {
   const grip = document.createElement('div');
   grip.className = 'pull-grip';
   grip.setAttribute('role', 'button');
-  grip.setAttribute('aria-label', 'Controls: full height or half');
+  grip.setAttribute('aria-label', tr('Controls: full height or half'));
   card.querySelector('.card-clip').append(grip);
 
   let enabled = false;

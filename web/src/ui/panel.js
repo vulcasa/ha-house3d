@@ -61,7 +61,9 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     const critical = g.members.filter((m) => store.lightCfg.get(m)?.critical);
     if (!critical.length) { groupHooks.toggle(g, on); return; }
     for (const m of g.members) if (!critical.includes(m)) store.setLight(m, { on });
-    toast(`${g.name}: left ${critical.map((m) => store.lightCfg.get(m).name).join(', ')} as it is (critical)`);
+    toast(tf('{group}: left {names} as it is (critical)', {
+      group: g.name, names: critical.map((m) => store.lightCfg.get(m).name).join(', '),
+    }));
   }
   let sheetTimer = 0;
   const isMedia = (cfg) => (cfg?.link?.id || '').startsWith('media_player.');
@@ -106,7 +108,9 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   // house3d: a function of its own (it was only a method of the returned panel, so the panel's own
   // toast(...) calls - media errors, "critical", the timer and Display notices - threw instead)
   function toast(text, ai = null) {
-    toastEl.replaceChildren(...(ai ? [h('span.toast-ai', icon('sparkles', 13, 2.2), ai), h('span', text)] : [text]));
+    // Static messages are translated here; dynamic ones are built with tf() before they arrive.
+    const shown = typeof text === 'string' ? tr(text) : text;
+    toastEl.replaceChildren(...(ai ? [h('span.toast-ai', icon('sparkles', 13, 2.2), ai), h('span', shown)] : [shown]));
     toastEl.classList.toggle('ai', Boolean(ai));
     toastEl.classList.add('show');
     clearTimeout(toastEl.timer);
@@ -134,7 +138,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
 
   // House Assistant unreachable: say so, instead of showing the last snapshot as if it were live.
   const offlineEl = h('div.offline-bar', { hidden: true },
-    h('span', 'Home Assistant 连接中断 · 显示最后已知状态'), h('span.offline-hint', '重连后自动刷新'));
+    h('span', 'Home Assistant disconnected · showing the last known state'), h('span.offline-hint', 'Reconnects automatically'));
   const clip = h('div.card-clip',
     h('div.stage', canvas, floors, viewReset),
     h('div.tint'),
@@ -239,7 +243,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     const light = browserScreen();
     if (!light) { toast('This screen is not set up in Browser Mod'); return; }
     haptic('medium');
-    serviceCall('light', 'turn_off', {}, light).catch((e) => toast(`Screen off: ${e.message || e}`));
+    serviceCall('light', 'turn_off', {}, light).catch((e) => toast(tf('Screen off: {error}', { error: e.message || e })));
   }
 
   /* ---------- tiles ---------- */
@@ -253,7 +257,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     const sub = h('div.tile-sub');
     // A phone has no room for the button: touching and holding the tile opens the sheet there.
     const more = !isPhone
-      ? h('button.tile-more', { 'aria-label': `${cfg.name} settings`, onclick: (e) => { e.stopPropagation(); openSheet({ kind: 'light', id: cfg.id }); } }, icon('sliders', 15))
+      ? h('button.tile-more', { 'aria-label': tf('{name} settings', { name: cfg.name }), onclick: (e) => { e.stopPropagation(); openSheet({ kind: 'light', id: cfg.id }); } }, icon('sliders', 15))
       : null;
     const el = h(`div.tile${dimmable ? '.dimmable' : ''}`, { role: 'button', tabindex: 0, 'aria-label': cfg.name },
       h('div.bubble', icon(cfg.plate || cfg.device ? cfg.type : cfg.capabilities.length ? cfg.type : 'plug', 19)),
@@ -345,7 +349,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         h('button', { 'aria-label': 'Cooler', onclick: step(-1) }, icon('minus', 15, 2.2)),
         value,
         h('button', { 'aria-label': 'Warmer', onclick: step(1) }, icon('plus', 15, 2.2))),
-      h('button.mini-power', { 'aria-label': `${cfg.name} power`, onclick: (e) => {
+      h('button.mini-power', { 'aria-label': tf('{name} power', { name: cfg.name }), onclick: (e) => {
         e.stopPropagation();
         const on = !state.acs[cfg.id].on;
         confirmPower(cfg, on, () => { haptic('medium'); store.setAC(cfg.id, { on }); });
@@ -397,7 +401,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     if (!needsConfirm(cfg, on)) { run(); return; }
     const close = () => { confirmEl.classList.add('hidden'); confirmEl.replaceChildren(); };
     confirmEl.replaceChildren(h('div.confirm-box',
-      h('div.confirm-title', `Turn ${cfg.name} ${on ? 'on' : 'off'}?`),
+      h('div.confirm-title', on ? tf('Turn {name} on?', { name: cfg.name }) : tf('Turn {name} off?', { name: cfg.name })),
       h('div.confirm-actions',
         h('button.pill', { onclick: close }, 'Cancel'),
         h('button.pill.primary', { onclick: () => { close(); run(); } }, on ? 'Turn on' : 'Turn off'))));
@@ -530,7 +534,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       return {
         el,
         update() {
-          value.textContent = labels[s()[key]];
+          value.textContent = tr(labels[s()[key]]);
           const ic = iconName || s().mode;
           if (shown !== ic) {
             const next = icon(ic, 24, 1.6);
@@ -569,7 +573,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         eco.hidden = !f.eco;
         options.style.gridTemplateColumns = `repeat(${shown.filter(([, on]) => on).length || 1}, 1fr)`;
         powerBtn.classList.toggle('on', a.on);
-        sub.replaceChildren(icon('thermo', 14), 'Room ', h('b', `${a.roomTemp.toFixed(1)}°C`),
+        sub.replaceChildren(icon('thermo', 14), tr('Room '), h('b', `${a.roomTemp.toFixed(1)}°C`),
           h('span.live', { style: { background: a.on ? MODE_COLORS[a.mode] : 'rgba(255,255,255,.25)', boxShadow: a.on && !a.idle ? `0 0 8px ${MODE_COLORS[a.mode]}` : 'none' } }));
         big.set(a.target, !a.on);
         slider.set(a.target);
@@ -687,17 +691,19 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         layout.draw(); home.draw(); preset.draw(); res.draw(); motionRes.draw(); sharpen.draw(); sunDetail.draw(); shadowCap.draw(); glowSamples.draw();
         for (const t of [...toggles, ...perfToggles]) t.draw();
         sub.replaceChildren(`${QUALITY.gpu || tr('GPU unknown')} · ${tf('started {mode} ({source})', {
-          mode: tr(QUALITY.low ? 'low power' : 'full'), source: tr(QUALITY.source),
+          mode: QUALITY.low ? tr('low power') : tr('Full'), source: tr(QUALITY.source),
         })}`);
         faultNote.hidden = !cur.fault;
         faultNote.textContent = cur.fault ? tf('Graphics fallback: {fault}. Refresh to try again.', { fault: cur.fault }) : '';
         const size = cur.size ? `${cur.size[0]}×${cur.size[1]}` : '';
         const b = fps;
-        fpsOut.textContent = b == null ? `drawing ${size} at ${cur.drawnPixelRatio ?? '?'}× (screen ${window.devicePixelRatio || 1}×)`
-          : [`${b.fps} fps`, b.frameP90 != null ? `p90 ${b.frameP90} ms` : null, b.calls != null ? `${b.calls} draws` : null,
-            b.cpuMed != null ? `CPU ${b.cpuMed} ms` : null,
-            b.renderPixelRatio ? `while moving at ${b.renderPixelRatio}× (${size})` : `${size} at ${cur.drawnPixelRatio}×`,
-            b.fastShaders ? `fast shaders ${Object.values(b.fastShaders).filter(Boolean).length}/${Object.keys(b.fastShaders).length}` : null].filter(Boolean).join(' · ');
+        fpsOut.textContent = b == null
+          ? tf('drawing {size} at {ratio}× (screen {screen}×)', { size, ratio: cur.drawnPixelRatio ?? '?', screen: window.devicePixelRatio || 1 })
+          : [tf('{fps} fps', { fps: b.fps }), b.frameP90 != null ? tf('p90 {ms} ms', { ms: b.frameP90 }) : null,
+            b.calls != null ? tf('{n} draws', { n: b.calls }) : null,
+            b.cpuMed != null ? tf('CPU {ms} ms', { ms: b.cpuMed }) : null,
+            b.renderPixelRatio ? tf('while moving at {ratio}× ({size})', { ratio: b.renderPixelRatio, size }) : tf('{size} at {ratio}×', { size, ratio: cur.drawnPixelRatio }),
+            b.fastShaders ? tf('fast shaders {n}/{total}', { n: Object.values(b.fastShaders).filter(Boolean).length, total: Object.keys(b.fastShaders).length }) : null].filter(Boolean).join(' · ');
       },
     };
     return view;
@@ -799,22 +805,22 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       update() {
         followBtn?.classList.toggle('on', entityState(follower.follow)?.state === 'on');
         const cur = targetNow();
-        if (followBtn) followName.textContent = `${cur ? lampName(cur) : follower.name} follows the picture`;
+        if (followBtn) followName.textContent = tf('{name} follows the picture', { name: cur ? lampName(cur) : follower.name });
         drawTarget();
         const fades = Boolean(cur && entityState(ids.fade));
         const can = fades && !stepsOnly(cur);
         fadeLabel.style.display = fade.row.style.display = can ? '' : 'none';
         fadeNote.style.display = fades && !can ? '' : 'none';
         if (fades && !can) {
-          fadeNote.textContent = /KAJPLATS/i.test(deviceModel(cur))
-            ? 'This lamp fades 0.4 s through its step script, on green-safe paths only.' : 'This lamp can’t fade; steps only.';
+          fadeNote.textContent = tr(/KAJPLATS/i.test(deviceModel(cur))
+            ? 'This lamp fades 0.4 s through its step script, on green-safe paths only.' : 'This lamp can’t fade; steps only.');
         }
         if (can) fade.draw();
         every.draw(); band.draw();
         const iv = Number(entityState(ids.interval)?.state);
         const b = Number(entityState(ids.band)?.state);
-        everyLabel.textContent = Number.isFinite(iv) ? (iv === 0 ? 'as fast as it can' : `${iv} s + sampling`) : '—';
-        bandLabel.textContent = Number.isFinite(b) ? `top ${b} %` : '—';
+        everyLabel.textContent = Number.isFinite(iv) ? (iv === 0 ? tr('as fast as it can') : tf('{n} s + sampling', { n: iv })) : '—';
+        bandLabel.textContent = Number.isFinite(b) ? tf('top {n} %', { n: b }) : '—';
       },
     };
   }
@@ -852,10 +858,10 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     let remoteEl = null;
     let volEntity = null, vTrack = null, vPct = null, muteKey = null, remotePlay = null;
     if (cfg.remote || cfg.volumeScript) {
-      const key = (k) => serviceCall('remote', 'send_command', { command: k }, cfg.remote).catch((e) => toast(`Remote: ${e.message || e.code || e}`));
+      const key = (k) => serviceCall('remote', 'send_command', { command: k }, cfg.remote).catch((e) => toast(tf('Remote: {error}', { error: e.message || e.code || e })));
       const vol = (n) => (cfg.volumeScript
         ? serviceCall('script', cfg.volumeScript.replace(/^script\./, ''), { steps: n })
-        : mediaCall(entity, n > 0 ? 'volume_up' : 'volume_down')).catch((e) => toast(`Volume: ${e.message || e.code || e}`));
+        : mediaCall(entity, n > 0 ? 'volume_up' : 'volume_down')).catch((e) => toast(tf('Volume: {error}', { error: e.message || e.code || e })));
       const repeat = (label, ico, run, cls = '') => {
         let t = 0;
         const stop = () => { clearInterval(t); t = 0; };
@@ -880,7 +886,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         'aria-label': 'Mute', onclick: () => {
           if (!volTarget) return;
           haptic('tick');
-          mediaCall(volTarget, 'volume_mute', { is_volume_muted: !entityState(volTarget)?.attributes?.is_volume_muted }).catch((e) => toast(`Mute: ${e.message || e.code || e}`));
+          mediaCall(volTarget, 'volume_mute', { is_volume_muted: !entityState(volTarget)?.attributes?.is_volume_muted }).catch((e) => toast(tf('Mute: {error}', { error: e.message || e.code || e })));
         },
       }, icon('volume', 20, 2));
       let drag = null;
@@ -896,7 +902,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         drag = null;
         const v = levelAt(ev);
         setLevel(v); haptic('tick');
-        mediaCall(volTarget, 'volume_set', { volume_level: Math.round(v * 100) / 100 }).catch((e) => toast(`Volume: ${e.message || e.code || e}`));
+        mediaCall(volTarget, 'volume_set', { volume_level: Math.round(v * 100) / 100 }).catch((e) => toast(tf('Volume: {error}', { error: e.message || e.code || e })));
       };
       vTrack.addEventListener('pointerup', endDrag);
       vTrack.addEventListener('pointercancel', () => { drag = null; });
@@ -939,7 +945,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         const on = state.lights[id].on;
         powerBtn.classList.toggle('on', on);
         const what = [a.app_name, a.media_title].filter(Boolean).join(' · ');
-        sub.replaceChildren(roomName.get(cfg.room), ' · ', h('b', !s ? 'Not found' : s.state === 'unavailable' ? 'Offline' : s.state[0].toUpperCase() + s.state.slice(1)),
+        sub.replaceChildren(roomName.get(cfg.room), ' · ', h('b', !s ? tr('Not found') : s.state === 'unavailable' ? tr('Offline') : tr(s.state[0].toUpperCase() + s.state.slice(1))),
           what ? ` · ${what}` : '');
         const hasVol = a.volume_level != null && !cfg.volumeScript;
         // house3d: with a remote, volume lives on the remote's rocker; no separate (orphaned) section
@@ -958,7 +964,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
           const vs = volEntity ? entityState(volEntity)?.attributes || {} : {};
           const known = vs.volume_level != null;
           vTrack.classList.toggle('unknown', !known);
-          if (known && Date.now() - pending > 2500) { vTrack.style.setProperty('--v', String(vs.volume_level)); vPct.textContent = vs.is_volume_muted ? 'muted' : `${Math.round(vs.volume_level * 100)}%`; }
+          if (known && Date.now() - pending > 2500) { vTrack.style.setProperty('--v', String(vs.volume_level)); vPct.textContent = vs.is_volume_muted ? tr('muted') : `${Math.round(vs.volume_level * 100)}%`; }
           if (!known) vPct.textContent = '';
           muteKey.replaceChildren(icon(vs.is_volume_muted ? 'muted' : 'volume', 20, 2));
           muteKey.classList.toggle('on', Boolean(vs.is_volume_muted));
@@ -967,7 +973,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         if (Array.isArray(a.source_list)) fill(source, a.source_list, a.source);
         modeRow.style.display = Array.isArray(a.sound_mode_list) && a.sound_mode_list.length ? '' : 'none';
         if (Array.isArray(a.sound_mode_list)) fill(soundMode, a.sound_mode_list, a.sound_mode);
-        now.textContent = s ? `${entity}${a.source ? ` · input ${a.source}` : ''}` : `${entity} is not in Home Assistant right now`;
+        now.textContent = s ? `${entity}${a.source ? tf(' · input {source}', { source: a.source }) : ''}` : tf('{entity} is not in Home Assistant right now', { entity });
         tvColour?.update();
       },
     };
@@ -1030,7 +1036,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         h('button.pill', { onclick: start(30 * 60) }, '30 min'), h('button.pill', { onclick: start(3600) }, '1 h'),
         h('button.pill', { onclick: start(2 * 3600) }, '2 h'), h('button.pill', { onclick: start(0) }, 'Cancel')));
     }
-    for (const a of src.autos) parts.push(h('p.timer-note', `“${a.name}” switches it off ${spoken(a.delay)} after it comes on.`));
+    for (const a of src.autos) parts.push(h('p.timer-note', tf('“{name}” switches it off {duration} after it comes on.', { name: a.name, duration: spoken(a.delay) })));
     const el = h('div.timer-box', ...parts);
     return {
       el,
@@ -1038,17 +1044,17 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         const t = timers.get(id);
         el.classList.toggle('running', Boolean(t));
         if (t) {
-          label.replaceChildren('Turns off in ', h('b', longLeft(t.left)), h('span.timer-how', ` · ${t.how}`));
+          label.replaceChildren(tr('Turn off in'), ' ', h('b', longLeft(t.left)), h('span.timer-how', ` · ${t.how}`));
           bar.style.width = `${Math.max(0, Math.min(100, (t.left / t.total) * 100))}%`;
         } else {
           const en = tp?.enabled ? entityState(tp.enabled)?.state === 'on' : Boolean(tp);
           const mins = Number(entityState(tp?.minutes)?.state);
           label.replaceChildren(tp && en && mins > 0 ? tf('Auto-off {duration} after it comes on', { duration: spoken(mins * 60) })
-            : src.autos.length ? 'Switched off by an automation after a while' : tp && !en ? 'Auto-off is off' : 'No timer running');
+            : src.autos.length ? tr('Switched off by an automation after a while') : tp && !en ? tr('Auto-off is off') : tr('No timer running'));
           bar.style.width = '0%';
         }
         autoBtn?.classList.toggle('on', entityState(tp.enabled)?.state === 'on');
-        if (minsLabel) { const m = Number(entityState(tp.minutes)?.state); minsLabel.textContent = Number.isFinite(m) ? `after ${spoken(m * 60)}` : '—'; }
+        if (minsLabel) { const m = Number(entityState(tp.minutes)?.state); minsLabel.textContent = Number.isFinite(m) ? tf('after {duration}', { duration: spoken(m * 60) }) : '—'; }
       },
     };
   }
@@ -1101,11 +1107,13 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     if (caps.includes('color')) {
       colorLabel = h('span');
       pad = createColorPad({ value: s().color, onInput: (c) => set({ on: true, color: c }) });
-      swatches = SWATCHES.map((c) => h('button.swatch', { 'aria-label': `Colour ${c}`, vars: { '--sw': c }, onclick: () => { haptic('light'); set({ on: true, color: c }); } }));
+      swatches = SWATCHES.map((c) => h('button.swatch', { 'aria-label': tf('Colour {hex}', { hex: c }), vars: { '--sw': c }, onclick: () => { haptic('light'); set({ on: true, color: c }); } }));
       nodes.push(h('div.field-label', h('span', 'Colour'), colorLabel), pad.el, h('div.swatches', swatches));
     } else {
       nodes.push(h('div.sheet-note', icon(cfg.type, 20),
-        `${roomName.get(cfg.room)} · drag across a light tile to dim it, or ${isPhone ? 'tap' : 'click'} the lamp in the 3D view to toggle.`));
+        tf('{room} · drag across a light tile to dim it, or {action} the lamp in the 3D view to toggle.', {
+          room: roomName.get(cfg.room), action: isPhone ? tr('tap') : tr('click'),
+        })));
     }
 
     return {
@@ -1124,7 +1132,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         if (kelvinLabel) kelvinLabel.textContent = l.color ? '—' : `${l.temp} K`;
         swatches.forEach((el, i) => el.classList.toggle('selected', l.color?.toLowerCase() === SWATCHES[i]));
         pad?.set(l.color);
-        if (colorLabel) colorLabel.textContent = l.color ? l.color.toUpperCase() : 'White';
+        if (colorLabel) colorLabel.textContent = l.color ? l.color.toUpperCase() : tr('White');
       },
     };
   }
@@ -1147,11 +1155,11 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       const g = groupsById.get(hit.id);
       if (!g) { hideTooltip(); return; }
       const n = g.members.filter((m) => state.lights[m]?.on).length;
-      name = g.name; status = `${n}/${g.members.length} on · hold for controls`; on = n > 0; color = g.color || '#7fb0ff';
+      name = g.name; status = tf('{on}/{total} on · hold for controls', { on: n, total: g.members.length }); on = n > 0; color = g.color || '#7fb0ff';
     } else {
       const cfg = store.acCfg.get(hit.id);
       const s = state.acs[hit.id];
-      name = cfg.name; status = s.on ? `${s.idle ? 'Idle' : MODE_LABEL[s.mode]} ${s.target}°` : 'Off'; on = s.on && !s.idle; color = MODE_COLORS[s.mode];
+      name = cfg.name; status = s.on ? `${tr(s.idle ? 'Idle' : MODE_LABEL[s.mode])} ${s.target}°` : tr('Off'); on = s.on && !s.idle; color = MODE_COLORS[s.mode];
     }
     tooltip.replaceChildren(h('i.dot'), name, h('span', status));
     tooltip.classList.toggle('on', on);
@@ -1284,7 +1292,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         let hold = 0;
         let held = false;
         const b = h('button.group', {
-          title: `${g.name}: ${g.members.length} devices · tap to switch, press and hold for brightness and colour`,
+          title: tf('{name}: {n} devices · tap to switch, press and hold for brightness and colour', { name: g.name, n: g.members.length }),
           onclick: () => {
             if (held) { held = false; return; }
             haptic('medium');
