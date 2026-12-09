@@ -48,9 +48,9 @@ can be lost or the UI can lie.
 | M1.4 | Editor draft: autosave `localStorage` on the existing debounce + `pagehide`, offer "restore unsaved changes" | ✅ | no `beforeunload`/`pagehide` in the editor | 0.5 d |
 | M1.5 | Recovery UI: `fatal()` page and editor get "restore previous plan" (`house3d_plan_prev` is already written) + "open the demo" | ✅ | [`ha.js`](../web/src/ha.js#L317-L326) writes `prev`, nothing reads it | 0.5 d |
 | M1.6 | Per-call rollback: `command()` records which keys each service call covers and rejects with `detail.failed`; the branch in `store.rollback` becomes live | ✅ 🔀 | [`ha.js`](../web/src/ha.js#L208-L216), [`store.js`](../web/src/store.js#L161-L171) | 0.5 d |
-| M1.7 | Device truth over plan metadata: remote readings bypass `sanitizeLight`/`clamp` (a thermostat at 32 °C must not display 30 °C forever); refresh `capabilities`/`min`/`max` from `supported_color_modes`/`min_temp` on watch | ◻ | [`store.js`](../web/src/store.js) `writeAC` clamps remote values; plan `capabilities` is frozen at link time | 0.5 d |
+| M1.7 | Device truth over plan metadata: remote readings bypass `sanitizeLight`/`clamp` (a thermostat at 32 °C must not display 30 °C forever); refresh `capabilities`/`min`/`max` from `supported_color_modes`/`min_temp` on watch | ✅ | [`store.js`](../web/src/store.js) `writeAC` clamps remote values; plan `capabilities` is frozen at link time | 0.5 d |
 | M1.8 | Offline banner: use `hass.connection` state, dim controls, resync on reconnect | ✅ | [`ha.js`](../web/src/ha.js#L11-L19) ignores socket state | 0.5 d |
-| M1.9 | Scan jobs: lease + heartbeat, reclaim stale `processing`, retry `update_job`; replace the dashboard read-modify-write race between browser and worker (per-job keys or compare-and-abort); fix the missing `apartment.json` fallback; `https` in the worker WS client | ◻ 🔀 | [`worker.py`](../tools/pipeline/worker.py#L104-L137) never reclaims; fallback file does not exist | 1 d |
+| M1.9 | Scan jobs: lease + heartbeat, reclaim stale `processing`, retry `update_job`; replace the dashboard read-modify-write race between browser and worker (per-job keys or compare-and-abort); fix the missing `apartment.json` fallback; `https` in the worker WS client | ▶ partial 🔀 | [`worker.py`](../tools/pipeline/worker.py#L104-L137) never reclaims; fallback file does not exist | 1 d |
 | M1.10 | `setup_dashboard.py`: keep other views ✅, exit non-zero on failure ✅; `--dry-run` that prints the resource URL and view diff; derive `?v=` from the *installed* build (a machine without `web/dist` silently uses `?v=1`) | ✅ | [`setup_dashboard.py`](../tools/setup_dashboard.py) | 3 h left |
 | M1.11 | Scenes and "all on/off" batch: one `light.turn_off` with an entity list instead of N calls | ◻ | [`store.js`](../web/src/store.js) `applyScene`/`setAllLights` loop per device | 0.5 d |
 
@@ -223,7 +223,10 @@ overruled with one line.
    the current dashboard. A missing build id is a hard failure (no silent `?v=1`).
 7. **CI lint scope**: ruff only checks syntax/undefined-name level rules (E9/F63/F7/F82); the tools
    predate a linter and a full run would be noise, not a gate.
-8. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
+8. **Device truth wins**: values Home Assistant reports are no longer filtered by the plan's
+   `capabilities` or clamped to its `min/max`; the plan only gates what the tile offers. A lamp that
+   gained colour or a thermostat at 32 °C now displays what it really is.
+9. **Stricter plan validation**: duplicate scene ids and a `partOf` across floors are now errors.
    A legacy plan that relied on either will now fail validation (with the recovery page / editor
    message); the editor no longer offers cross-floor parts. This is the one change that can reject
    an existing plan, hence the note.

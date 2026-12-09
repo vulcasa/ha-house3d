@@ -8,6 +8,7 @@ Home Assistant, and writes the proposal back into the job, where the editor show
   (tools/pipeline/worker.ps1 passes both on from the environment)
 """
 import base64, json, os, pathlib, socket, struct, subprocess, sys, time, traceback, urllib.parse, urllib.request
+from datetime import datetime
 
 URL = os.environ.get("HASS_URL", "http://homeassistant.local:8123").rstrip("/")
 TOKEN = os.environ["HASS_TOKEN"]
@@ -15,6 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PY = sys.executable
 JOBS, PLAN = "house3d-scans", "house3d-data"
 WORK = ROOT / "build" / "scans"
+WORKER = socket.gethostname()
 
 
 class WS:
@@ -75,11 +77,56 @@ class WS:
 
 
 def update_job(ws, job_id, **fields):
-    cfg = ws.call({"type": "lovelace/config", "url_path": JOBS})       # read-modify-write
+    """Read-modify-write the job list; retried, because a status update is the only record that
+    the job finished (or failed) and HA may be restarting exactly when we write it."""
+    for attempt in range(3):
+        try:
+            cfg = ws.call({"type": "lovelace/config", "url_path": JOBS})
+            for j in cfg.get("jobs", []):
+                if j["id"] == job_id:
+                    j.update(fields)
+            ws.call({"type": "lovelace/config/save", "url_path": JOBS, "config": cfg})
+            return
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(1)
+
+
+STALE_SECONDS = 2 * 60 * 60  # a GPU job takes minutes; two hours means the worker died
+
+
+def parse_time(value):
+    if not value:
+        return None
+    try:
+        return time.mktime(time.strptime(value[:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception:
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except Exception:
+            return None
+
+
+def reclaim(ws, cfg):
+    """Jobs a dead worker left in `processing` go back to the queue instead of sitting there."""
+    now = time.time()
+    changed = False
     for j in cfg.get("jobs", []):
-        if j["id"] == job_id:
-            j.update(fields)
-    ws.call({"type": "lovelace/config/save", "url_path": JOBS, "config": cfg})
+        if j.get("status") != "processing":
+            continue
+        started = parse_time(j.get("started"))
+        if started is None or now - started <= STALE_SECONDS:
+            continue
+        j["status"] = "queued"
+        j["requeued"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        j.pop("started", None)
+        j.pop("worker", None)
+        changed = True
+        print(f"job {j['id']}: requeued (the previous worker stalled)", flush=True)
+    if changed:
+        ws.call({"type": "lovelace/config/save", "url_path": JOBS, "config": cfg})
+    return cfg
 
 
 def download(name, dest):
@@ -101,19 +148,22 @@ def run(*args):
 def process(ws, job):
     jid, room = job["id"], job["room"]
     print(f"job {jid}: {room}, {len(job['files'])} photos", flush=True)
-    update_job(ws, jid, status="processing", started=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    update_job(ws, jid, status="processing", worker=WORKER,
+               started=time.strftime("%Y-%m-%dT%H:%M:%S"))
     work = WORK / jid
     raw, jpg = work / "raw", work / "jpg"
     raw.mkdir(parents=True, exist_ok=True)
     for f in job["files"]:
         download(f, raw / f)
     run(ROOT / "tools/pipeline/heic2jpg.py", raw, jpg)
-    # the plan to compare against: the one saved in Home Assistant, else the bundled one
+    # The plan to compare against: the one saved in Home Assistant. There is no safe bundled
+    # fallback — aligning a proposal to the demo flat would put furniture in the wrong home.
     try:
         plan = ws.call({"type": "lovelace/config", "url_path": PLAN}).get("house3d_plan")
-    except Exception:
-        plan = None
-    plan = plan or json.loads((ROOT / "web/public/plans/apartment.json").read_text(encoding="utf-8"))
+    except Exception as e:
+        raise RuntimeError("no plan saved in Home Assistant yet — open House 3D, press Save & apply") from e
+    if not plan:
+        raise RuntimeError("no plan saved in Home Assistant yet — open House 3D, press Save & apply")
     (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     ceiling = plan.get("wallHeight", 2.6)
     run(ROOT / "tools/pipeline/reconstruct.py", jpg, work, "--ceiling", ceiling)
@@ -129,6 +179,7 @@ def main(once=False):
         try:
             ws = WS()
             cfg = ws.call({"type": "lovelace/config", "url_path": JOBS})
+            cfg = reclaim(ws, cfg)
             for job in [j for j in cfg.get("jobs", []) if j.get("status") == "queued"]:
                 try:
                     process(ws, job)

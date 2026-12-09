@@ -173,20 +173,24 @@ export function createStore(config) {
     store.onDeviceError?.(id, error.message);
   }
 
-  function sanitizeLight(id, patch) {
+  // The plan's `capabilities` are what the user wants the tile to offer. A value the device itself
+  // reports is trusted regardless: a bulb that gained colour, or a thermostat at 32 °C, must not be
+  // hidden or clamped back to what the plan said when it was linked.
+  function sanitizeLight(id, patch, { remote = false } = {}) {
     const caps = lightCfg.get(id).capabilities;
+    const allowed = (cap) => remote || caps.includes(cap);
     const out = {};
     if ('on' in patch) out.on = Boolean(patch.on);
-    if ('brightness' in patch && caps.includes('brightness')) out.brightness = clamp(patch.brightness, 0.05, 1);
-    if ('temp' in patch && caps.includes('temp')) { out.temp = clamp(patch.temp, 2200, 6500); out.color = null; }
-    if ('color' in patch && caps.includes('color')) out.color = patch.color;
+    if ('brightness' in patch && allowed('brightness')) out.brightness = clamp(patch.brightness, 0.05, 1);
+    if ('temp' in patch && allowed('temp')) { out.temp = clamp(patch.temp, 2200, 6500); out.color = null; }
+    if ('color' in patch && allowed('color')) out.color = patch.color;
     return out;
   }
 
   function writeLight(id, patch, { remote = false } = {}) {
     const cur = state.lights[id];
     if (!cur) return false;
-    const clean = sanitizeLight(id, patch);
+    const clean = sanitizeLight(id, patch, { remote });
     // Only what actually changed is worth sending to the device.
     const diff = Object.fromEntries(Object.entries(clean).filter(([k, v]) => cur[k] !== v));
     // Learned IR power is an estimate. Explicit room/scene commands must reach
@@ -204,7 +208,7 @@ export function createStore(config) {
     const cfg = acCfg.get(id);
     if (!cur) return false;
     const clean = { ...patch };
-    if ('target' in clean) clean.target = clamp(Math.round(clean.target), cfg.min, cfg.max);
+    if ('target' in clean && !remote) clean.target = clamp(Math.round(clean.target), cfg.min, cfg.max);
     // Switched on here: running until the thermostat says otherwise at the next poll.
     if (!remote && clean.on === true && !cur.on) clean.idle = false;
     const diff = Object.fromEntries(Object.entries(clean).filter(([k, v]) => cur[k] !== v));
