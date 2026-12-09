@@ -7,7 +7,7 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { currentLang, t, tr } from '../i18n.js';
 import { loadRawConfig } from '../config.js';
-import { getHass } from '../ha.js';
+import { getHass, ensureDashboard } from '../ha.js';
 
 const JOBS = 'house3d-scans';            // hidden storage dashboard holding the job list
 const MEDIA_DIR = 'house3d/scans';       // under HA's local media (/media)
@@ -56,6 +56,7 @@ async function readJobs(hass) {
 }
 
 async function writeJobs(hass, update) {
+  await ensureDashboard('house3d-scans');
   const { cfg, jobs } = await readJobs(hass);   // read-modify-write: the worker writes here too
   const next = update(jobs);
   await hass.callWS({ type: 'lovelace/config/save', url_path: JOBS, config: { ...cfg, views: [], jobs: next } });

@@ -407,6 +407,13 @@ overruled with one line.
     rasterisers force the low preset and are labelled. The camera-settle shadow-map redraw was
     removed: shadows are fixed relative to the model, so a stop no longer costs ~675 draw calls.
 
+47. **HACS installs create their own storage.** `setup_dashboard.py` used to be the only thing that
+    created `house3d-data`/`house3d-scans`; a HACS install then failed the first save with "Unknown
+    config specified". `ensureDashboard()` now creates the missing dashboard (admin only), an empty
+    store is not a save conflict (the editor was showing the bundled demo), and a write that still
+    races the frontend's registry is retried once. Verified by deleting the sandbox store, saving
+    from the editor, and seeing the dashboard recreated with the plan.
+
 ## Definition of done (personal product line)
 
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;

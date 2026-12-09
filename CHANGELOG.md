@@ -19,3 +19,11 @@ First HACS-ready build of the product-line fork.
 - Readability: explicit text colour / dark colour-scheme, independent of the HA theme;
   lower lamp glare (measured −41% mean luminance at night).
 - M6.1 acceptance 12/12 on the disposable HA sandbox ([docs/M6-REPORT.md](docs/M6-REPORT.md)).
+
+## v0.2.2 — 2026-12-09
+
+- **First save on a HACS install works.** The hidden `house3d-data` / `house3d-scans` dashboards
+  were only created by `setup_dashboard.py`; a HACS/panel_custom install hit Home Assistant's
+  "Unknown config specified: house3d-data" (and a false "plan changed elsewhere" before it). The
+  app now creates the dashboards itself on first save/scan, does not treat an empty store as a
+  conflict, and retries once if the dashboard registry races the write.

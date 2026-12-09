@@ -444,6 +444,34 @@ export class PlanConflictError extends Error {
   }
 }
 
+/** The hidden storage dashboards the app needs. `panel_custom`/HACS installs never run
+ *  setup_dashboard.py, so the first save must create its own store instead of failing with
+ *  Home Assistant's "Unknown config specified: house3d-data". */
+const DASHBOARDS = {
+  'house3d-data': { title: 'House 3D (plan storage)', icon: 'mdi:database', require_admin: false },
+  'house3d-scans': { title: 'House 3D (scan jobs)', icon: 'mdi:camera', require_admin: true },
+};
+
+export async function ensureDashboard(urlPath) {
+  const hass = getHass();
+  if (!hass?.callWS) return false;
+  try {
+    const list = await hass.callWS({ type: 'lovelace/dashboards/list' });
+    if (Array.isArray(list) && list.some((d) => d.url_path === urlPath)) return true;
+    const meta = DASHBOARDS[urlPath] || { title: urlPath, icon: 'mdi:database', require_admin: false };
+    await hass.callWS({
+      type: 'lovelace/dashboards/create', url_path: urlPath, title: meta.title, icon: meta.icon,
+      show_in_sidebar: false, require_admin: meta.require_admin, mode: 'storage',
+    });
+    return true;
+  } catch (error) {
+    // A non-admin cannot create it, and a read-only/YAML dashboard cannot be replaced. The caller
+    // still tries the write and surfaces Home Assistant's own message.
+    console.warn('[house3d] could not ensure dashboard', urlPath, error);
+    return false;
+  }
+}
+
 async function readPlanStore() {
   const hass = getHass();
   if (!hass?.callWS) return null;
@@ -492,19 +520,31 @@ export async function saveStoredPlan(plan, { base = null } = {}) {
   const hass = getHass();
   if (!hass?.callWS) throw new Error('Open this page from Home Assistant to save');
   if (!hass.user?.is_admin) throw new Error('Only a Home Assistant admin can change the plan');
+  // HACS/panel_custom installs have no setup script: create the hidden store on first save.
+  await ensureDashboard(STORE);
   const cfg = await readPlanStore();
   const current = cfg?.house3d_plan || null;
   // Compare and swap: refuse to overwrite a plan that changed since this editor loaded it.
   // The editor passes the canonical string it started from (so a draft can compare it too);
-  // a raw plan object is accepted as well.
-  if (base != null && canon(current) !== (typeof base === 'string' ? base : canon(base))) {
+  // a raw plan object is accepted as well. An empty store is not a conflict: the editor was
+  // showing the bundled demo plan, which is exactly what stands behind `base`.
+  if (base != null && current != null && canon(current) !== (typeof base === 'string' ? base : canon(base))) {
     throw new PlanConflictError('The plan changed elsewhere', current);
   }
-  await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
+  const payload = {
     views: [], house3d_format: PLAN_FORMAT, house3d_plan: plan, house3d_plan_prev: current,
     saved: new Date().toISOString(), by: hass.user?.name || null,
-  } });
-  return { saved: new Date().toISOString(), by: hass.user?.name || null };
+  };
+  try {
+    await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: payload });
+  } catch (error) {
+    // A dashboard created a moment ago can still race the frontend's registry cache: create it
+    // again (idempotent) and retry once, instead of leaving the user with "Unknown config".
+    if (!/Unknown config/i.test(String(error?.message || error))) throw error;
+    await ensureDashboard(STORE);
+    await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: payload });
+  }
+  return { saved: payload.saved, by: payload.by };
 }
 
 /** Puts the stored previous plan back, keeping the current one as the new "previous". */
@@ -512,6 +552,7 @@ export async function restorePreviousPlan() {
   const hass = getHass();
   if (!hass?.callWS) throw new Error('Open this page from Home Assistant to restore');
   if (!hass.user?.is_admin) throw new Error('Only a Home Assistant admin can change the plan');
+  await ensureDashboard(STORE);
   const cfg = await readPlanStore();
   if (!cfg?.house3d_plan_prev) throw new Error('No previous plan is stored');
   const now = new Date().toISOString();
