@@ -871,6 +871,11 @@ const ZH = {
   '{area} m² · {w} × {d} m': '{area} m² · {w} × {d} 米',
   '{area} m² in “{name}”': '{area} m²（属于“{name}”）',
   ' · {floorArea} m² on this floor · {homeArea} m² in the whole home': ' · 本层 {floorArea} m² · 全屋 {homeArea} m²',
+  'Copy to another floor': '复制到其他楼层',
+  'Copies the room with its lamps, air conditioners, furniture and doors and windows, at the same coordinates. The copies are not linked to the same devices: link them on the other floor.': '会把房间连同灯具、空调、家具和门窗一起复制到相同坐标。副本不会连接到相同的设备：请在目标楼层重新连接。',
+  'Copies just this item to that floor, at the same coordinates. The copy is not linked to the same device.': '只把该对象复制到目标楼层的相同坐标。副本不会连接到相同设备。',
+  '{name} copied to {floor}': '{name} 已复制到{floor}',
+  'No room on {name} at that spot; draw one first': '{name}在该位置没有房间；请先画一个',
 
 };
 

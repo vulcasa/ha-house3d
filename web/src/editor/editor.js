@@ -1246,6 +1246,120 @@ export async function bootEditor(root, options = {}) {
     world?.setLevel(id); wakePreview();
   }
 
+  /* ---------- copy to another floor ---------- */
+
+  // house3d: the same footprint often repeats upstairs. A room can be copied to another floor with
+  // its lamps, ACs, furniture and openings; a single item can be copied on its own. Coordinates are
+  // kept (so the copy lands over the room below) and every id is new. One undo step per copy.
+  const otherLevels = () => levelList().filter((l) => l.id !== level);
+  const insideRect = ([px, pz], [x, z, w, d]) => px >= x - 1e-6 && px <= x + w + 1e-6 && pz >= z - 1e-6 && pz <= z + d + 1e-6;
+
+  // The editor's own ids plus whatever this copy has already taken.
+  function idPool() {
+    const taken = new Set([...doc.rooms, ...doc.lights, ...doc.acs, ...doc.scenes].map((x) => x.id));
+    return (base) => {
+      let id = base;
+      for (let n = 2; taken.has(id); n++) id = `${base}${n}`;
+      taken.add(id);
+      return id;
+    };
+  }
+
+  function copyRoomToLevel(index, targetId) {
+    const item = doc.rooms[index];
+    if (!item || targetId === level) return;
+    if (!levelList().some((l) => l.id === targetId)) return;
+    // A part goes with its main room: a part alone would belong to a room that is not on the
+    // target floor, which the plan format forbids.
+    const main = item.partOf ? doc.rooms.find((r) => r.id === item.partOf) : item;
+    if (!main) return;
+    const group = [main, ...doc.rooms.filter((r) => r.partOf === main.id)];
+    const srcLevel = main.level ?? firstLevel();
+    snapshot();
+    const fresh = idPool();
+    const ids = new Map(group.map((r) => [r.id, fresh(r.id === main.id ? main.id : `${main.id}.part`)]));
+    const copies = group.map((r) => {
+      const copy = { ...structuredClone(r), id: ids.get(r.id), level: targetId };
+      if (r.partOf) copy.partOf = ids.get(r.partOf) ?? ids.get(main.id);
+      else delete copy.partOf;
+      return copy;
+    });
+    doc.rooms.push(...copies);
+
+    // Everything that stands in the room, and every door or window in its walls, comes too.
+    const groupIds = new Set(group.map((r) => r.id));
+    const rects = group.map((r) => r.rect);
+    const inside = (p) => rects.some((rect) => insideRect(p, rect));
+    for (const kind of ['lights', 'acs']) {
+      for (const dev of doc[kind].filter((d) => groupIds.has(d.room))) {
+        const copy = structuredClone(dev);
+        copy.id = fresh(dev.id);
+        copy.room = ids.get(dev.room) || ids.get(main.id);
+        // The copy is another room on another floor, not the same hardware: linking the same
+        // entity twice would make one lamp appear in two rooms.
+        for (const key of ['tuya', 'link', 'sensor']) delete copy[key];
+        doc[kind].push(copy);
+      }
+    }
+    for (const kind of ['furniture', 'openings']) {
+      for (const f of doc[kind].filter((x) => (x.level ?? firstLevel()) === srcLevel
+        && (kind === 'openings' ? inside(x.from) && inside(x.to) : Array.isArray(x.pos) && inside(x.pos)))) {
+        const copy = { ...structuredClone(f), level: targetId };
+        if (copy.id) copy.id = fresh(copy.id);
+        doc[kind].push(copy);
+      }
+    }
+    const mainCopy = copies[0];
+    sel = { kind: 'room', index: doc.rooms.indexOf(mainCopy) };
+    level = targetId;
+    view = null;
+    world?.setLevel(level);
+    wakePreview();
+    touch();
+    toast(tf('{name} copied to {floor}', { name: main.name || main.id, floor: floorText(levelName(targetId)) }));
+  }
+
+  function copyItemToLevel(kind, index, targetId) {
+    const item = doc[KEYS[kind]]?.[index];
+    if (!item || targetId === level || !levelList().some((l) => l.id === targetId)) return;
+    if (levelOf(kind, item) === targetId) return;
+    let room = null;
+    if (kind === 'light' || kind === 'ac') {
+      // A lamp belongs to a room: without one there is nowhere for it to hang.
+      room = doc.rooms.find((r) => (r.level ?? firstLevel()) === targetId && insideRect(item.pos, r.rect));
+      if (!room) { toast(tf('No room on {name} at that spot; draw one first', { name: floorText(levelName(targetId)) }), true); return; }
+    }
+    snapshot();
+    const copy = structuredClone(item);
+    if (copy.id) copy.id = idPool()(copy.id);
+    if (copy.room && room) copy.room = room.partOf || room.id;
+    if (kind === 'light' || kind === 'ac') {
+      for (const key of ['tuya', 'link', 'sensor']) delete copy[key];
+    } else if (kind === 'furniture' || kind === 'opening') {
+      copy.level = targetId;
+    }
+    doc[KEYS[kind]].push(copy);
+    sel = { kind, index: doc[KEYS[kind]].length - 1 };
+    level = targetId;
+    view = null;
+    world?.setLevel(level);
+    wakePreview();
+    touch();
+    toast(tf('{name} copied to {floor}', { name: item.name || typeLabel(item.type) || item.id || '', floor: floorText(levelName(targetId)) }));
+  }
+
+  // The copy-to-floor buttons of the inspector, one per other floor (a home with one floor has none).
+  function copySection(kind, index) {
+    const others = otherLevels();
+    if (!others.length) return null;
+    const run = (id) => (kind === 'room' ? copyRoomToLevel(index, id) : copyItemToLevel(kind, index, id));
+    return section('Copy to another floor',
+      h('div.fields', others.map((l) => h('button.btn', { onclick: () => run(l.id) }, icon('copy', 14, 2.2), floorText(l.name)))),
+      h('p.note', kind === 'room'
+        ? 'Copies the room with its lamps, air conditioners, furniture and doors and windows, at the same coordinates. The copies are not linked to the same devices: link them on the other floor.'
+        : 'Copies just this item to that floor, at the same coordinates. The copy is not linked to the same device.'));
+  }
+
   // The middle of the room, or the nearest place around it no other lamp stands on.
   function freeSpot(room, center) {
     const [x, z, w, d] = room.rect;
@@ -2126,7 +2240,8 @@ export async function bootEditor(root, options = {}) {
         row(bind('X', number(0.1), { ...at(item, 'rect', 0), parse: parseNum }), bind('Z', number(0.1), { ...at(item, 'rect', 1), parse: parseNum })),
         row(bind('Width', number(0.1), { ...at(item, 'rect', 2), parse: parseNum }), bind('Depth', number(0.1), { ...at(item, 'rect', 3), parse: parseNum })),
         h('p.note', isPhone ? tr('Drag the dots on its corners and sides to resize it. Rooms that share an edge get an interior wall there; add a door or an “open” gap to connect them.')
-          : tf('Drag the dots on its corners and sides to resize it; edges snap to other rooms (hold {key} not to). Rooms that share an edge get an interior wall there; add a door or an “open” gap to connect them.', { key: K.alt }))));
+          : tf('Drag the dots on its corners and sides to resize it; edges snap to other rooms (hold {key} not to). Rooms that share an edge get an interior wall there; add a door or an “open” gap to connect them.', { key: K.alt }))),
+      copySection('room', sel.index));
     } else if (kind === 'light') {
       head(item.name || item.id, `id: ${item.id}`, true);
       item.capabilities ||= [];
@@ -2204,6 +2319,7 @@ export async function bootEditor(root, options = {}) {
           bind('White temperature', h('input', { type: 'checkbox' }), { ...cap('temp'), event: 'change' }),
           bind('Colour', h('input', { type: 'checkbox' }), { ...cap('color'), event: 'change' })),
         h('p.note', 'Leave all three off for a lamp on a plain smart plug: it is then a simple on/off switch.')),
+      copySection('light', sel.index),
       links.deviceSection(item, 'light', linkHooks),
       remoteSection(item),
       followSection(item),
@@ -2226,6 +2342,7 @@ export async function bootEditor(root, options = {}) {
             parse: (v) => { const m = /^(\d+)\s*-\s*(\d+)$/.exec(v.trim()); return m && +m[1] < +m[2] ? [+m[1], +m[2]] : undefined; },
           })),
         h('p.note', 'Dragging the unit on the plan snaps it to the nearest wall of its room.')),
+      copySection('ac', sel.index),
       links.deviceSection(item, 'ac', linkHooks),
       links.sensorSection(item, linkHooks),
       confirmSection(item));
@@ -2243,6 +2360,7 @@ export async function bootEditor(root, options = {}) {
           h('button.btn', { onclick: duplicate }, icon('duplicate', 14, 2.2), 'Duplicate')),
         h('p.note', stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
           : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
+      nodes.push(copySection('furniture', sel.index));
     } else if (kind === 'opening') {
       head(openingLabel(item.type || 'door'), 'A gap or a window in a wall', true);
       nodes.push(section('Opening',
@@ -2255,6 +2373,7 @@ export async function bootEditor(root, options = {}) {
           ? tr('Drag it along a wall. To turn it, drag it onto a wall that runs the other way: it snaps to that wall and turns with it. Drag the dots at its ends to make it wider.')
           : tf('Drag it along a wall. To turn it, drag it onto a wall that runs the other way: it snaps to that wall and turns with it (hold {key} not to snap). Drag the dots at its ends to make it wider.', { key: K.alt }))
           + tr(' Windows only show on the far walls; the walls facing the camera are cut away.'))));
+      nodes.push(copySection('opening', sel.index));
     } else if (kind === 'scene') {
       head(item.name || item.id, `id: ${item.id}`, true);
       item.lights ||= {};
