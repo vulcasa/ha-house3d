@@ -84,9 +84,6 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   // house3d: full screen inside Home Assistant (this device only)
   const fullBtn = h('button.round', { title: 'Full screen on this device', 'aria-label': 'Full screen', onclick: () => onMenu(fullBtn, 'kiosk') }, icon(kioskWanted() ? 'minimize' : 'maximize', 17));
   const layoutBtn = h('button.round', { title: 'Display: layout, graphics, refresh', 'aria-label': 'Display settings', onclick: () => onMenu(layoutBtn, 'layout') }, icon('split', 17));
-  // Shown while an AI assistant has a link to this home (AI Access on the Mac).
-  const aiBadge = h('button.ai-badge', { hidden: true, title: 'An AI assistant has access — click to manage', 'aria-label': 'AI access',
-    onclick: () => onMenu(aiBadge, 'agent') }, icon('sparkles', 13, 2.2), h('span', 'AI'));
 
   const scenes = h('div.scenes');
   const groupsRow = h('div.groups'); // house3d: Home Assistant groups
@@ -105,9 +102,8 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   const toastEl = h('div.panel-toast');
   // house3d: a function of its own (it was only a method of the returned panel, so the panel's own
   // toast(...) calls - media errors, "critical", the timer and Display notices - threw instead)
-  function toast(text, ai = null) {
-    toastEl.replaceChildren(...(ai ? [h('span.toast-ai', icon('sparkles', 13, 2.2), ai), h('span', text)] : [text]));
-    toastEl.classList.toggle('ai', Boolean(ai));
+  function toast(text) {
+    toastEl.replaceChildren(text);
     toastEl.classList.add('show');
     clearTimeout(toastEl.timer);
     toastEl.timer = setTimeout(() => toastEl.classList.remove('show'), 3200);
@@ -140,7 +136,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     h('div.tint'),
     h('header.top',
       h('div.home', h('div.home-text', h('div.home-name', { title: config.name }, config.name), homeSub)), // house3d: no house badge (it did nothing)
-      aiBadge, fullBtn, layoutBtn, scanBtn, gear, screenBtn),
+      fullBtn, layoutBtn, scanBtn, gear, screenBtn),
     tooltip, panel, sheet, toastEl, confirmEl, ringEl, offlineEl);
   const card = h('div.card.booting', h('div.notch'), clip);
   root.replaceChildren(card);
@@ -1258,7 +1254,6 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     toggleLight,
     get room() { return ui.room; },
     setNotch(x) { card.style.setProperty('--notch-x', `${x}px`); },
-    setAgentLive(live) { aiBadge.hidden = !live; },
     /** house3d: Home Assistant went away (or came back): a bar instead of a silent frozen picture. */
     setOffline(off) {
       offlineEl.hidden = !off;

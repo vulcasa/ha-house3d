@@ -2,13 +2,10 @@ import { loadRawConfig, normalize, isLinked } from './config.js';
 import { createStore } from './store.js';
 import { createWorld } from './three/world.js';
 import { createPanel } from './ui/panel.js';
-import { createAgent } from './agent/tools.js';
-import { h, openMenu } from './ui/dom.js';
+import { h } from './ui/dom.js';
 import { phoneLayout, sameLayout } from './ui/layout.js';
 import { createPullUp } from './ui/pullup.js';
-import { icon } from './ui/icons.js';
-import { isNative, isPhone, post, incoming, haptic } from './bridge.js';
-import { publishWidgets, runWidgetAction } from './widgets.js';
+import { isPhone, post, incoming, haptic } from './bridge.js';
 import { bindPlan, watch, resync, findGroups, setGroup, watchSun, watchPresence, watchConnection, resyncAll, getHass, restorePreviousPlan } from './ha.js';
 import { ZONE_COLORS } from './three/zones.js';
 import { initKiosk, toggleKiosk } from './kiosk.js';
@@ -17,15 +14,9 @@ applyUiPrefs(); // house3d: html.lowpower (flat controls over the 3D view) on lo
 import { initWake } from './wake.js';
 import { watchTimers } from './timers.js';
 
-const DEMO_PLANS = [
-  { id: 'home', name: 'Demo · Apartment' },
-  { id: 'studio', name: 'Demo · Studio' },
-  { id: 'house', name: 'Demo · House on two floors' },
-];
 const STAGE_INSETS = [62, 50]; // header above, panel overlap below
 
 const app = document.getElementById('app');
-if (isNative) document.documentElement.classList.add('native');
 if (isPhone) document.documentElement.classList.add('ios');
 
 // ?safeTop=62&safeBottom=34 stands in for a phone's safe areas when its layout is looked at in a browser.
@@ -84,10 +75,8 @@ async function restoreAndReload() {
 
 async function boot() {
   let config;
-  let raw;
   try {
-    raw = await loadRawConfig();
-    config = normalize(structuredClone(raw));
+    config = normalize(structuredClone(await loadRawConfig()));
   } catch (error) {
     fatal('Could not open this home', error, [
       { label: '恢复上一版', run: restoreAndReload },
@@ -113,7 +102,6 @@ async function boot() {
     onFocus: (target) => world?.focus(target),
     onMenu: (anchor, reason) => {
       if (reason === 'escape') post('close');
-      else if (reason === 'agent') post('openAgent');
       else if (reason === 'scan') openMode('scan', panel.room !== 'all' ? panel.room : null);
       else if (reason === 'kiosk') {
         const { on, ok } = toggleKiosk();
@@ -302,40 +290,11 @@ async function boot() {
   watch((update) => store.applyRemote(update)); // live Home Assistant state
   incoming.adopt = (state) => store.adopt(state);
   incoming.share = () => store.share();
-  // Widgets and controls: what they changed while the app was away is run here, where it
-  // reaches the devices; a widget's tap on a lamp or a scene opens that in the panel.
-  incoming.widget = (actions) => {
-    store.source = 'Widget';
-    try {
-      for (const action of [].concat(actions)) runWidgetAction(store, config, action);
-    } finally {
-      store.source = null;
-    }
-  };
   incoming.openDevice = (id) => {
     if (store.acCfg.has(id)) panel.openSheet({ kind: 'ac', id });
     else if (store.lightCfg.has(id)) panel.openSheet({ kind: 'light', id });
     else if (config.rooms.some((r) => r.id === id)) { panel.closeSheet(); panel.selectRoom(id); }
   };
-  // AI Access: an AI assistant's requests are run here, where the state of every device lives.
-  const agent = createAgent({
-    store, config, raw,
-    render: (room) => renderShot(config, store, room),
-    onAction: ({ client, summary }) => { if (summary) panel.toast(summary, client || 'AI'); },
-  });
-  incoming.agent = async (request) => {
-    store.source = request.client || 'AI'; // the other views say who made the change
-    try {
-      return JSON.stringify(await agent.handle(request));
-    } finally {
-      store.source = null;
-    }
-  };
-  incoming.agentLive = (live) => panel.setAgentLive(Boolean(live));
-  panel.setAgentLive(Boolean(window.__HOUSE_BOOT__?.agentLive));
-  // 'on', 'off' or 'needsApproval' (switched on, waiting to be allowed in System Settings).
-  let openAtLogin = window.__HOUSE_BOOT__?.openAtLogin || 'off';
-  incoming.openAtLogin = (state) => { openAtLogin = state; };
 
   store.onDeviceError = (id, message) => {
     const name = store.lightCfg.get(id)?.name || store.acCfg.get(id)?.name || id;
@@ -347,57 +306,12 @@ async function boot() {
   document.addEventListener('visibilitychange', () => (document.hidden ? hide() : resume()));
   for (const type of ['focus', 'pageshow', 'pointermove', 'pointerdown']) window.addEventListener(type, resume, { passive: true });
 
-  function planMenu(anchor) {
-    const current = window.__HOUSE_BOOT__?.plan ?? (new URLSearchParams(location.search).get('plan') || 'home');
-    const items = DEMO_PLANS.map((p) => ({
-      label: p.name,
-      selected: p.id === current,
-      icon: p.id === current ? icon('check', 16, 2.4) : null,
-      action: () => {
-        if (isNative) post('selectPlan', { plan: p.id });
-        else location.search = `?plan=${p.id}`;
-      },
-    }));
-    if (window.__HOUSE_BOOT__?.hasCustomPlan) {
-      items.unshift({
-        label: 'My home',
-        selected: current === 'custom',
-        icon: current === 'custom' ? icon('check', 16, 2.4) : null,
-        action: () => post('selectPlan', { plan: 'custom' }),
-      });
-    }
-    if (isNative) {
-      items.push('-',
-        { label: 'Edit home…', action: () => post('openEditor') },
-        { label: 'AI access…', action: () => post('openAgent') },
-        { label: 'Load floor plan…', action: () => post('loadPlan') },
-        { label: 'Reveal plan file', action: () => post('revealPlan') },
-        '-',
-        {
-          label: openAtLogin === 'needsApproval' ? 'Open at login — allow in Settings…' : 'Open at login',
-          icon: openAtLogin === 'on' ? icon('check', 16, 2.4) : null,
-          action: () => post('setOpenAtLogin', { on: openAtLogin !== 'on' }),
-        },
-        { label: 'Settings…', action: () => post('openSettings') },
-        { label: 'Quit House Control', action: () => post('quit') });
-    }
-    openMenu(panel.anchorMenu, anchor, items);
-  }
-
-  // ⌘, opens the Mac's Settings window, as in every Mac app (the panel has no menu bar of its own).
-  if (isNative && !isPhone) {
-    window.addEventListener('keydown', (ev) => {
-      if (ev.metaKey && ev.key === ',') { ev.preventDefault(); post('openSettings'); }
-    });
-  }
-
   const opened = window.__HOUSE_BOOT__?.openDevice || new URLSearchParams(location.search).get('device');
   if (store.acCfg.has(opened)) panel.openSheet({ kind: 'ac', id: opened });
   else if (store.lightCfg.has(opened)) panel.openSheet({ kind: 'light', id: opened });
 
-  if (!isNative) show();
+  show();
   post('ready', { summary: store.summary() });
-  if (isNative) publishWidgets(config, store);
   window.__house = { store, world, panel, config }; // handy in the dev console
 }
 
@@ -405,25 +319,6 @@ async function boot() {
 const levelKey = (config) => `house.level:${config.name}`;
 function savedLevel(config) {
   try { return localStorage.getItem(levelKey(config)); } catch { return null; }
-}
-
-// A still of the 3D model for an AI checking its own edit: a second, off-screen world
-// rendered once and thrown away, so the panel's own view is left as it is.
-async function renderShot(config, store, room) {
-  const canvas = h('canvas', { style: { width: '100%', height: '100%', display: 'block' } });
-  const holder = h('div', { style: { position: 'fixed', left: '-4000px', top: '0', width: '880px', height: '660px', pointerEvents: 'none' } }, canvas);
-  document.body.append(holder);
-  let shot;
-  try {
-    shot = createWorld(canvas, config, store, { onHover() {}, onPick() {} });
-    shot.setInsets(0, 0);
-    if (room) shot.focus({ kind: 'room', id: room });
-    shot.settle(8);
-    return canvas.toDataURL('image/jpeg', 0.86);
-  } finally {
-    shot?.dispose();
-    holder.remove();
-  }
 }
 
 initWake(); // Browser Mod's black screen: wake it from inside this frame, never act on the wake-up tap
@@ -435,11 +330,6 @@ if (mode === 'editor') {
 } else if (mode === 'scan') {
   document.documentElement.classList.add('mode-scan');
   import('./scan/scan.js').then((m) => m.bootScan(app)).catch((e) => fatal('Scan page failed to start', e));
-} else if (mode === 'agent') {
-  import('./agent/console.js').then((m) => m.bootConsole(app)).catch((e) => fatal('AI Access failed to start', e));
-} else if (mode === 'island') {
-  document.documentElement.classList.add('mode-island');
-  import('./island/island.js').then((m) => m.bootIsland(app)).catch((e) => console.error(e));
 } else {
   boot();
 }

@@ -1,5 +1,6 @@
 // Edits to the floor plan an AI asks for: small, checked operations on the plan as it is
 // written on disk. Nothing here touches the page, so it runs (and is tested) under Node too.
+// Kept for the scan-proposal path: the scan page will propose plan edits through these operations.
 import { normalize, LIGHT_KINDS, FLOOR_KINDS, LINK_FIELDS, isLinked, levelsOf } from '../config.js';
 import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
 

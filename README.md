@@ -115,6 +115,8 @@ optional soundbar, a remote, and where volume goes) and, if you want, installs t
 watcher**. The watcher is a small script that runs on the TV box. It averages the top of the
 picture on the box itself and sends only `{r, g, b, dark}` to a Home Assistant webhook, and a lamp
 behind the TV takes that colour. No pixels leave the TV. One file, Python standard library only.
+The full recipe — prerequisites, every flag, both capture modes, all four volume routes, the created
+objects, per-lamp transitions, security and troubleshooting — is in **[docs/TV.md](docs/TV.md)**.
 
 **You need:**
 - An Android TV / Google TV box with network ADB on (Developer options → network debugging), and
