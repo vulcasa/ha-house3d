@@ -3274,6 +3274,10 @@ export async function bootEditor(root, options = {}) {
     previewTimer = 0;
     clearTimeout(toast.timer);
     toast.timer = 0;
+    // A two-point scale left open owns a bar outside the editor's tree.
+    calibrating = null;
+    calBar?.remove();
+    calBar = null;
     stopLoginPolling();
     try { links.stopPairing?.(); } catch { /* no pairing in progress */ }
     if (liveFrame) { cancelAnimationFrame(liveFrame); liveFrame = 0; }
