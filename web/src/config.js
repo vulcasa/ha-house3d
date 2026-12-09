@@ -192,7 +192,10 @@ export async function loadRawConfig() {
     }
   }
   const plan = (boot?.plan !== 'custom' && boot?.plan) || new URLSearchParams(location.search).get('plan') || 'demo';
-  const res = await fetch(`./plans/${plan}.json`, { cache: 'no-cache' }); // HA serves /local with a 31-day cache
+  // panel-entry publishes the panel.js directory (e.g. /local/house3d/): a URL relative to the
+  // current page would resolve against the dashboard route (/house-3d/plans/...) instead.
+  const base = window.__HOUSE3D_BASE__ || './';
+  const res = await fetch(`${base}plans/${plan}.json`, { cache: 'no-cache' }); // HA serves /local with a 31-day cache
   if (!res.ok) throw new ConfigError(t('Plan "{plan}" not found (HTTP {status})', { plan, status: res.status }));
   try {
     const raw = await res.json();

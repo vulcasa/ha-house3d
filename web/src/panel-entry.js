@@ -16,12 +16,25 @@
 import css from './style.css?inline';
 import { setLang, currentLang, onLangChange, tr } from './i18n.js';
 
-function injectStyles() {
-  if (document.getElementById('house3d-style')) return;
-  const style = document.createElement('style');
-  style.id = 'house3d-style';
-  style.textContent = css;
-  document.head.appendChild(style);
+function injectStyles(host) {
+  // The document copy paints the overlays (they live on document.body) and defines the CSS
+  // variables that inherit into the card.
+  if (!document.getElementById('house3d-style')) {
+    const style = document.createElement('style');
+    style.id = 'house3d-style';
+    style.textContent = css;
+    document.head.appendChild(style);
+  }
+  // Home Assistant renders dashboard cards inside a shadow root, and document styles do not
+  // cross that boundary. Without a copy in the card's own root the element has no size and the
+  // 3D stage never shows, so mirror the stylesheet into the root that holds the card.
+  const root = host?.getRootNode?.();
+  if (root && root !== document && root.querySelector && !root.querySelector('#house3d-style')) {
+    const style = document.createElement('style');
+    style.id = 'house3d-style';
+    style.textContent = css;
+    root.appendChild(style);
+  }
 }
 
 class House3DPanel extends HTMLElement {
@@ -58,9 +71,11 @@ class House3DPanel extends HTMLElement {
   setConfig(config) { this.#config = config || {}; }
 
   connectedCallback() {
+    // Also on a reconnect: Home Assistant may move the card to another shadow root, and the
+    // stylesheet copy has to exist in the root that holds it now.
+    injectStyles(this);
     if (this.#started) return;
     this.#started = true;
-    injectStyles();
     this.#app = document.createElement('div');
     this.#app.id = 'app';
     this.#app.lang = currentLang() === 'zh' ? 'zh-Hans' : 'en';
@@ -84,6 +99,12 @@ class House3DPanel extends HTMLElement {
     if (this.#mounted) return;
     this.#mounted = true;
     clearTimeout(this.#mountTimer);
+    // main.js mounts into this.#app instead of looking up `#app` in the document: the card sits
+    // in Home Assistant's shadow root, where document.getElementById() cannot see it. The module
+    // base is the panel.js URL, so plans/ are fetched from /local/house3d/ rather than from the
+    // dashboard's route (/house-3d/plans/demo.json is Home Assistant's HTML fallback).
+    window.__HOUSE_BOOT__ = { ...(window.__HOUSE_BOOT__ || {}), app: this.#app };
+    window.__HOUSE3D_BASE__ = new URL('.', import.meta.url).href;
     import('./main.js').catch((error) => {
       this.#app.textContent = `House 3D could not start: ${error?.message || error}`;
       console.error('[house3d] panel failed to start', error);

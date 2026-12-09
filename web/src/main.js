@@ -20,7 +20,9 @@ const STAGE_INSETS = [62, 50]; // header above, panel overlap below
 // wall-sink lives in three/, edited elsewhere; the intro is the part this entry point can skip).
 const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
 
-const app = document.getElementById('app');
+// house3d: when embedded as a card, panel-entry passes the mount point because `#app` lives in
+// Home Assistant's shadow root, where document.getElementById() cannot find it.
+const app = window.__HOUSE_BOOT__?.app || document.getElementById('app');
 if (isPhone) document.documentElement.classList.add('ios');
 
 // ?safeTop=62&safeBottom=34 stands in for a phone's safe areas when its layout is looked at in a browser.
