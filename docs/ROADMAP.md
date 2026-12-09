@@ -1,145 +1,165 @@
-# Roadmap — from "author's own house" to "a house you can hand to someone else"
+# Roadmap — a product line, not a demo
 
-Baseline: `422a8ec` (2026-12-02), fork `vulcasa/ha-house3d`, upstream `kichappa/ha-house3d` (MIT).
+Baseline: `422a8ec` (upstream `kichappa/ha-house3d`, MIT). Fork: `vulcasa/ha-house3d`.
+Every improvement found in code review lives here, inside the milestone it belongs to — there is no
+separate backlog document.
 
-The 3D half of this project is close to product quality: a demand-driven render loop, dynamic
-resolution, static batching, a GL fault ladder, and every Adreno 530 workaround carrying the failure
-it prevents in a comment. The gaps are in the *other* half — storage concurrency, permission
-fallbacks, install/upgrade, tests, and about 1,400 lines of a native-shell past that is dead (or
-worse, simulates a feature). This roadmap closes that half in dependency order, and only then adds
-features.
+Status: ✅ done in this fork · ▶ next · ◻ planned · 🔀 a small fix worth sending upstream.
+Effort is for one person who knows the code.
 
-## Status (product-line fork, 2026-12-09)
+## Strategy
 
-This fork is being taken as its own product line: **native panel/card embedding, Chinese-first UI**.
-The first structural slice is in:
+Taken as an own product line: **native embedding (panel/card, no iframe), Chinese-first UI,
+installable like any frontend plugin**. Two consequences:
 
-| Item | State |
-|---|---|
-| M4.1 panel/card embedding | **done** — `panel.js` registers `<house3d-card>` and `<house3d-panel>`; HA injects `hass`; editor/scan open as overlays; `setup_dashboard.py` writes the card + module resource; kiosk works same-document |
-| M3.2 i18n | **framework + zh done** — `web/src/i18n.js` with auto-translation in `h()`, viewer/editor/scan covered; deep Tuya/validation strings remain; language follows `hass.language`, `?lang=` overrides |
-| M1.2 non-admin read | **partial** — `house3d-data` is created readable by all users; write stays admin-gated |
-| M0 CI | pending — build passes, `check_plan` still manual |
+- The fork may diverge where it must (i18n, panel entry, HACS packaging); small, isolated fixes are
+  still sent upstream so `main` can keep tracking `kichappa/main`.
+- "Done" means *a household can install it, read it in Chinese, and never lose a plan* — not "the
+  demo looks good".
 
-Order from here: M1 (data safety) → M4.2 (HACS packaging) → M3.3/M3.4 (units, a11y) → M2 (performance) →
-M5 (remove the native-shell residue). See [PANEL.zh-CN.md](PANEL.zh-CN.md) for the embedding design.
-
-Guiding rule: **never regress the four properties that make it work** — no backend, one static
-build, render on demand, and no HTML sinks. Everything below is additive or local.
+Non-negotiable properties, preserved by every item below: no backend, one static build, render on
+demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 
 ---
 
-## M0 — Foundation (0.5 day)
+## M0 — Foundation and verification (≈1 day; partly done)
 
-Nothing here is user-visible; it is what makes the rest verifiable.
-
-| ID | Change | Acceptance |
-|---|---|---|
-| M0.1 | `.github/workflows/ci.yml`: build web + demo, run `tools/check_plan.py web/public/plans/demo.json`, `python -m compileall tools`, `ruff`, `shellcheck` | CI green on `main`; a broken plan or a syntax error fails the PR |
-| M0.2 | `docs/ARCHITECTURE.md` (entry points, data flow, where the plan lives), `CONTRIBUTING.md`, this file | A newcomer can run the demo and the editor from the doc alone |
-| M0.3 | Issue/PR templates + labels: `data-loss`, `perf`, `ha-compat`, `i18n`, `good first issue` | The M1/M2 items exist as issues with file:line and acceptance criteria |
-| M0.4 | `npm run check` = build + `check_plan`; document the venv for the Python tools | One command answers "is this branch sane?" |
-
----
-
-## M1 — Data safety and trust (≈4.5 days)
-
-Every item here is a path where a user can silently lose work or see a lie. This block is the
-reason to do the fork at all.
-
-| ID | Change | Evidence | Effort |
+| ID | Item | Status | Acceptance |
 |---|---|---|---|
-| M1.1 | Installer guard: refuse unless target is missing/empty/has `index.html`; stage into `<dir>.new` and swap; `--force` for the deliberate case; same for `install.ps1` | [`install.sh`](../tools/install.sh#L16-L27) `rm -rf "$TARGET"` on the mounted-folder branch | 0.5 d |
-| M1.2 | Plan load must not be silent: classify `config_not_found` (fall back to demo) vs permission/network (retry + banner, never substitute demo). Cheapest fix: create `house3d-data` with `require_admin: False` (writes are already gated by `hass.user.is_admin` in [`ha.js`](../web/src/ha.js#L317-L320)) | [`ha.js`](../web/src/ha.js#L306-L315) swallows every error; [`setup_dashboard.py`](../tools/setup_dashboard.py#L81-L90) makes storage admin-only while the visible panel is not | 0.5–1 d |
-| M1.3 | Save = compare-and-swap + draft: keep the canonical hash of what was loaded, re-read before writing, abort with "changed elsewhere"; autosave to `localStorage` on the existing debounce and `pagehide`; add "Restore previous" (the data already exists as `house3d_plan_prev`) to the editor and to the `fatal()` page | [`editor.js`](../web/src/editor/editor.js#L2022-L2039), [`ha.js`](../web/src/ha.js#L317-L326); the correct pattern already ships in [`tv_setup.py`](../tools/tv_setup.py#L637-L649) | 1.5 d |
-| M1.4 | Per-call rollback: `command()` records which keys each service call covers and rejects with `detail.failed`, making the existing branch in `store.rollback` live | [`ha.js`](../web/src/ha.js#L208-L216) never produces `detail.failed`; [`store.js`](../web/src/store.js#L161-L171) reads it | 0.5 d |
-| M1.5 | Connection state: use `hass.connection` to show "Home Assistant unreachable — last known state", dim controls, resync everything on reconnect | [`getHass()`](../web/src/ha.js#L11-L19) ignores socket state; polling a frozen `hass.states` looks like a quiet house | 0.5 d |
-| M1.6 | Scan jobs: lease + heartbeat, reclaim stale `processing`, retry `update_job`; fix the missing fallback plan (`apartment.json` → `demo.json`) and add `https` to the worker's WS client | [`worker.py`](../tools/pipeline/worker.py#L104-L137), [`worker.py`](../tools/pipeline/worker.py#L20-L30), [`scan.js`](../web/src/scan/scan.js#L32-L37) | 1 d |
-
-Exit criteria: kill HA while the panel is open → banner, controls disabled, auto-recovery; two tabs
-saving → the second is refused with a recovery path; a wrong install path → refused; no path leads
-to a demo home without saying so.
+| M0.1 | CI: web build, `build:demo`, `tools/check_plan.py web/public/plans/demo.json`, `python -m compileall tools`, `ruff`, `shellcheck` | ◻ | A broken plan or a syntax error fails the PR |
+| M0.2 | `docs/ARCHITECTURE.md` (entry points, data flow, storage) + `CONTRIBUTING.md` (dev loop, demo, PR rules) | ◻ | A newcomer runs viewer, editor and demo from the doc alone |
+| M0.3 | Issue/PR templates and labels: `data-loss`, `perf`, `ha-compat`, `i18n` | ◻ | Every M1/M2 item exists as an issue with evidence and acceptance |
+| M0.4 | Docs for the new embedding: [`PANEL.zh-CN.md`](PANEL.zh-CN.md), screenshots, README install section | ✅ | Reader can install the card *and* the YAML panel without reading source |
+| M0.5 | **Real-HA smoke checklist** (replaces "works on my machine"): resource appears under Settings → Dashboards → Resources; card fills the panel view; editor overlay covers the page; kiosk hides sidebar/header on HA 2026.x; non-admin user sees the real plan; language follows the user | ◻ | Checklist run on a real HA instance, results recorded per release |
+| M0.6 | Local harness for the embedded build (a page that injects a fake `hass`, optionally delayed) kept in `web/` as a dev fixture | ◻ (an ad-hoc one validated this milestone) | Harness committed and used by the bench and language tests |
 
 ---
 
-## M2 — Deliver the 60 fps promise (≈3 days)
+## M1 — Data safety and trust (≈4.5 days; one item done)
 
-All of these are "the stage never idles, or idles at the most expensive setting" bugs. Each fix is
-small and independently shippable; together they are what the README already claims.
+The block that decides whether this can be recommended to a family. Each item is a path where work
+can be lost or the UI can lie.
 
-| ID | Change | Evidence | Effort |
-|---|---|---|---|
-| M2.1 | Light budget: keep window fills/beams out of the `lit` count (own fixed slots, fade by window area), cap the high-water mark, reset it when graphics change | [`world.js`](../web/src/three/world.js#L437-L450) `slotCount = Math.max(...)`, driven by daylight point/spot lights | 0.5 d |
-| M2.2 | AC airflow: animate at 15–20 fps on low power, or stop after N seconds without interaction | [`ac.js`](../web/src/three/ac.js#L139-L143) returns "active" while `power > 0`; first launch switches one on ([`main.js`](../web/src/main.js#L85)) | 0.5 d |
-| M2.3 | Wake only on a real resume: `if (!world.isRunning()) world.setRunning(true)` | [`main.js`](../web/src/main.js#L316-L319) + [`world.js`](../web/src/three/world.js#L1256) cause 4 full-resolution frames per `pointermove` | 15 min |
-| M2.4 | Free what is not used: drop the composer when `glow` turns off; fix the GPU ladder's impossible condition `G.glowLite && composer` | [`world.js`](../web/src/three/world.js#L1101-L1104), [`world.js`](../web/src/three/world.js#L478-L484) | 30 min |
-| M2.5 | Per-floor visibility: hide furniture on floors below; build group zones lazily per shown level and cache them | [`world.js`](../web/src/three/world.js#L181-L186), [`world.js`](../web/src/three/world.js#L1203-L1210) | 1 d |
+| ID | Item | Status | Evidence | Effort |
+|---|---|---|---|---|
+| M1.1 | Installer guard: refuse unless the target is missing/empty/has `index.html`; stage into `<dir>.new` and swap; `--force`; same for `install.ps1` | ◻ 🔀 | [`install.sh`](../tools/install.sh) `rm -rf "$TARGET"` on the mounted-folder branch | 0.5 d |
+| M1.2 | Plan load must not be silent: distinguish `config_not_found` (demo fallback) from permission/network (retry + banner, never demo); do not substitute the demo plan on a transient WS error | ✅ partial | [`ha.js`](../web/src/ha.js#L306-L315) swallows every error; storage dashboard is now readable by all users (write stays admin-gated), which removes the guaranteed non-admin case | 0.5 d left |
+| M1.3 | Save = compare-and-swap: keep the hash of the loaded plan, re-read before writing, abort with "changed elsewhere"; add a `rev` and have the AI/scan writers re-read | ◻ 🔀 | [`editor.js`](../web/src/editor/editor.js) `save()`; correct pattern already in [`tv_setup.py`](../tools/tv_setup.py#L637-L649) | 1 d |
+| M1.4 | Editor draft: autosave `localStorage` on the existing debounce + `pagehide`, offer "restore unsaved changes" | ◻ | no `beforeunload`/`pagehide` in the editor | 0.5 d |
+| M1.5 | Recovery UI: `fatal()` page and editor get "restore previous plan" (`house3d_plan_prev` is already written) + "open the demo" | ◻ | [`ha.js`](../web/src/ha.js#L317-L326) writes `prev`, nothing reads it | 0.5 d |
+| M1.6 | Per-call rollback: `command()` records which keys each service call covers and rejects with `detail.failed`; the branch in `store.rollback` becomes live | ◻ 🔀 | [`ha.js`](../web/src/ha.js#L208-L216), [`store.js`](../web/src/store.js#L161-L171) | 0.5 d |
+| M1.7 | Device truth over plan metadata: remote readings bypass `sanitizeLight`/`clamp` (a thermostat at 32 °C must not display 30 °C forever); refresh `capabilities`/`min`/`max` from `supported_color_modes`/`min_temp` on watch | ◻ | [`store.js`](../web/src/store.js) `writeAC` clamps remote values; plan `capabilities` is frozen at link time | 0.5 d |
+| M1.8 | Offline banner: use `hass.connection` state, dim controls, resync on reconnect | ◻ | [`ha.js`](../web/src/ha.js#L11-L19) ignores socket state | 0.5 d |
+| M1.9 | Scan jobs: lease + heartbeat, reclaim stale `processing`, retry `update_job`; replace the dashboard read-modify-write race between browser and worker (per-job keys or compare-and-abort); fix the missing `apartment.json` fallback; `https` in the worker WS client | ◻ 🔀 | [`worker.py`](../tools/pipeline/worker.py#L104-L137) never reclaims; fallback file does not exist | 1 d |
+| M1.10 | `setup_dashboard.py`: keep other views ✅, exit non-zero on failure ✅; derive `?v=` from the *installed* build (a machine without `web/dist` silently uses `?v=1`) | ✅ partial | [`setup_dashboard.py`](../tools/setup_dashboard.py) | 2 h left |
+| M1.11 | Scenes and "all on/off" batch: one `light.turn_off` with an entity list instead of N calls | ◻ | [`store.js`](../web/src/store.js) `applyScene`/`setAllLights` loop per device | 0.5 d |
 
-Exit criteria: with an AC on, the page reaches a real idle (assert via a new `world.debugState()`
-exposing `running`, `awake`, `slotCount`, `drawCalls`); `world.bench(4)` on `demo.json` stays within
-5 % of the baseline on the Full preset and improves on Low.
-
----
-
-## M3 — Format, language, accessibility (≈5–6 days)
-
-| ID | Change | Why | Effort |
-|---|---|---|---|
-| M3.1 | Plan format v2: write `{format: 1, plan, saved, by}` in `house3d-data`; `migrate()` on load; unknown enum values become warnings + fallback type so the editor can always save a repair | `demo.json` has `"version": 1` but nothing reads it ([`plan-edit.js`](../web/src/agent/plan-edit.js#L341) only preserves it); one unknown `type` makes the dashboard fatal *and* blocks saving | 1.5 d |
-| M3.2 | i18n: `t()` + `en` catalog + `zh` catalog, `hass.language` fallback, per-plan room names untouched | ~200 hard-coded English strings; HA users expect translatable UI | 2–3 d |
-| M3.3 | Units at the boundary: convert climate `current_temperature`/`temperature`/targets with the entity's unit; keep the plan in °C | [`ha.js`](../web/src/ha.js#L80-L83) passes raw values while sensors convert ([`ha.js`](../web/src/ha.js#L105-L108)); US installs show "72.0 °C" | 0.5 d |
-| M3.4 | A11y pass: real `<button>`s or keydown on editor rows, `role="dialog"` + focus trap on sheets, `role="status"` on status/toast, `prefers-reduced-motion` for wall sinking/glow/presence/timer rings | Keyboard + screen-reader users are a real HA audience | 1 d |
-| M3.5 | (Optional) follow `hass.themes.darkMode` / `--primary-color` for the UI chrome; the 3D scene stays authored-dark | Kiosk currently looks pasted-on next to HA | 0.5 d |
-
-Exit criteria: a plan with an unknown `type` opens, warns, and is still saveable; switching HA to
-`zh-Hans` translates the panel and editor; `?lang=zh` works in the demo.
+Exit: kill HA → banner and recovery; two tabs saving → second refused with a path back; wrong install
+path → refused; a corrupt plan → one click from the previous version.
 
 ---
 
-## M4 — Distribution (≈8–10 days)
+## M2 — Deliver the 60 fps promise (≈3.5 days)
 
-This is the difference between "clone, SSH, run Python with a token" and "install like any HACS
-frontend".
+"Never idles, or idles at the most expensive setting" — each fix is small and independently shippable.
 
-| ID | Change | Notes | Effort |
-|---|---|---|---|
-| M4.1 | Replace the iframe panel with `panel_custom` (`embed_iframe: false`) or a Lovelace card element that receives `hass` as a property; delete the parent-DOM kiosk injection | Removes the same-origin requirement ([`getHass()`](../web/src/ha.js#L11-L19)), the `ha-drawer`/`hui-root` CSS surgery ([`kiosk.js`](../web/src/kiosk.js#L10-L44)), and one cache-busting step | 3 d |
-| M4.2 | HACS packaging: `hacs.json`, frontend resource name, release workflow that builds `dist` and attaches it, `?v=<version>` from the release tag | Users stop needing Samba/SSH; upgrades become "update in HACS + reload HA" | 2 d |
-| M4.3 | Photo pipeline as a Home Assistant add-on (Dockerfile + `config.yaml`, host network, GPU notes) or a documented `docker compose` for the GPU box | Today it is "pip install torch, edit env vars, run a worker by hand" | 3 d |
-| M4.4 | Releases: tags, `CHANGELOG.md`, screenshots from `docs/media`, upgrade notes | Cache busting and "did the update work?" both become answerable | 0.5 d |
+| ID | Item | Status | Evidence | Effort |
+|---|---|---|---|---|
+| M2.1 | Light budget: window fills/beams out of the `lit` count (own fixed slots, fade by window area), cap the high-water mark, reset it when graphics change | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L437-L450) `slotCount = Math.max(...)` | 0.5 d |
+| M2.2 | AC airflow animates at 15–20 fps on low power or stops after N seconds without interaction | ◻ 🔀 | [`ac.js`](../web/src/three/ac.js#L139-L143) returns active while `power > 0`; first launch switches one on | 0.5 d |
+| M2.3 | Wake only on a real resume (`if (!world.isRunning())`) | ◻ 🔀 | [`main.js`](../web/src/main.js) `resume` + [`world.js`](../web/src/three/world.js#L1256) | 15 min |
+| M2.4 | Free what is unused: drop the composer when `glow` turns off; fix the impossible `G.glowLite && composer` in the GPU ladder | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L1101-L1104), [`world.js`](../web/src/three/world.js#L478-L484) | 30 min |
+| M2.5 | Per-floor visibility: hide furniture below the shown floor; build group zones lazily per level and cache | ◻ 🔀 | [`world.js`](../web/src/three/world.js#L181-L186), [`world.js`](../web/src/three/world.js#L1203-L1210) | 1 d |
+| M2.6 | Render targets: allocate the crossfade target lazily, add hysteresis (sharpen after ~300 ms still, soften after 2 moving frames) | ◻ | [`glow.js`](../web/src/three/glow.js) allocates two full-size depth targets | 1 d |
+| M2.7 | Startup cost: pre-filter automatic-timer discovery by linked device, cache configs, cap concurrency (currently every automation's config, every 10 min) | ◻ | [`timers.js`](../web/src/timers.js) `findTimers` | 0.5 d |
+| M2.8 | Benchmark guard: headless run of `world.bench(4)` on `demo.json`, fail on a draw-call/fps regression | ◻ | benchmark exists, no CI | 1 d |
+| M2.9 | State delivery: subscribe to `state_changed` over `hass.connection` (keep the 250 ms poll as fallback for the demo), pause polls while `document.hidden`, resync on return, keep the unsubscribes | ◻ | [`ha.js`](../web/src/ha.js#L223-L259) scans every device 4×/s forever; render stops when hidden but polls do not | 1–2 d |
+
+Exit: with an AC on the page reaches idle; `world.debugState()` (new) exposes `running`, `awake`,
+`slotCount`, draw calls for tests; bench within 5 % of baseline.
+
+---
+
+## M3 — Format, language, accessibility (≈6 days; i18n foundation done)
+
+| ID | Item | Status | Evidence | Effort |
+|---|---|---|---|---|
+| M3.1 | Plan format v2: write `{format: 1, plan, saved, by}` in `house3d-data`, `migrate()` on load; unknown enum values become warnings + fallback type so the editor can always save a repair | ◻ | `demo.json` has `"version": 1`, nothing reads it; one unknown `type` makes the dashboard fatal *and* blocks saving | 1.5 d |
+| M3.2 | **Language** — foundation ✅: `i18n.js`, auto-translation in `h()`, zh catalog for viewer/editor/scan, localised durations, `?lang=`/`hass.language`/browser resolution, CJK font stack | ✅ | [`i18n.js`](../web/src/i18n.js), [`dom.js`](../web/src/ui/dom.js) | — |
+| M3.3 | Language completion: remaining `textContent` strings (scan job status, editor validation messages, Tuya login details); editor deep tooltips; a "missing key" report in dev; pseudo-locale smoke test | ▶ | grep `textContent =` in `panel.js`/`editor.js`/`scan.js` | 1.5 d |
+| M3.4 | Live language switch without a reload (today `tr()` runs at render time): either re-render on `hass.language` change or show "reload to apply" explicitly | ◻ | [`i18n.js`](../web/src/i18n.js) has no change event | 0.5 d |
+| M3.5 | Guard against translating user data: document the rule; optionally mark `h()` children as data (`{data: true}`) for plan/entity names that could collide with a UI key | ◻ | auto-translation applies to every literal | 0.5 d |
+| M3.6 | Units at the boundary: convert climate `current_temperature`/`temperature`/targets with the entity unit; keep the plan in °C | ◻ 🔀 | [`ha.js`](../web/src/ha.js#L80-L83) passes raw values while sensors convert | 0.5 d |
+| M3.7 | A11y: real buttons/keyboard on editor rows, `role="dialog"` + focus trap for sheets, `role="status"` on status/toast, `prefers-reduced-motion` for walls/glow/presence/timer rings | ◻ 🔀 | rows are `role=button tabindex=0` with click only; the reduced-motion rule was scoped but motion is still authored | 1 d |
+| M3.8 | (Optional) follow `hass.themes.darkMode` / `--primary-color` for chrome; the 3D scene stays authored-dark | ◻ | UI is hard-coded dark | 0.5 d |
+
+Exit: unknown plan field opens, warns and is saveable; switching HA to `zh-Hans` translates the whole
+UI; `?lang=zh` works in the demo; no English left in the viewer/editor chrome; screen-reader pass on
+the panel and editor.
+
+---
+
+## M4 — Distribution (≈8–10 days; embedding done)
+
+| ID | Item | Status | Evidence / notes | Effort |
+|---|---|---|---|---|
+| M4.1 | **Native embedding** — `panel.js` registers `<house3d-card>` and `<house3d-panel>`, HA injects `hass`, editor/scan open as overlays, kiosk is same-document, CSS scoped, `setup_dashboard.py` writes the card + module resource | ✅ | [`panel-entry.js`](../web/src/panel-entry.js), [`setup_dashboard.py`](../tools/setup_dashboard.py), [`PANEL.zh-CN.md`](PANEL.zh-CN.md) | — |
+| M4.2 | Embedding follow-ups: real-HA verification (M0.5); tear down editor/scan window listeners and timers on overlay close (one leak per open); card sizing outside a panel view; verify `panel_custom` YAML path on HA 2026.x | ▶ | overlay removal currently only disposes the preview world | 1 d |
+| M4.3 | HACS packaging: `hacs.json`, frontend resource name, release workflow that builds `dist` and attaches it, `?v=<release tag>` | ◻ | today install needs SSH/Samba + a Python token | 2 d |
+| M4.4 | Photo pipeline as an add-on (Dockerfile + `config.yaml`, host network, GPU notes) or a documented compose file | ◻ | "pip install torch, edit env vars, run a worker by hand" | 3 d |
+| M4.5 | Releases: tags, `CHANGELOG.md`, upgrade notes, screenshots; make "did the update work?" answerable | ◻ | version is a build hash | 0.5 d |
+| M4.6 | Kiosk hardening: prefer HA's kiosk-mode integration when present; keep the shadow-DOM injection as fallback and stop when the DOM shape changes (already returns false) | ◻ | [`kiosk.js`](../web/src/kiosk.js) depends on `home-assistant-main`/`hui-root` internals | 0.5 d |
+| M4.7 | Tooling hygiene: pin `vggt @ git+…@<sha>`, `transformers`, model `revision`s; one stdlib `tools/ha_client.py` shared by setup/worker/tv (worker today has no `https`); `ruff` over `tools/` | ◻ | three hand-rolled WS clients with capability drift; unpinned ML deps | 1 d |
 
 ---
 
 ## M5 — Finish or remove the half-features (variable)
 
-| ID | Decision | Effort |
-|---|---|---|
-| M5.1 | **AI/MCP layer.** Remove `agent/console.js`, the `?mode=agent` console, `island/`, `widgets.js`, the never-called `planMenu()` and the `createAgent()` boot call — or implement a real endpoint. As shipped, the console fabricates a `trycloudflare` address and activity log and claims "private by design"; that is worse than absent. Keep `agent/plan-edit.js`: it is a pure, validated plan-operation layer and the right base for the photo proposal path. | 0.5 d to remove / 5 d to implement |
-| M5.2 | **Editor completeness:** floor-plan image underlay with two-point scale calibration (the cheapest way to model a real apartment), multi-select + copy/paste across floors, room area labels, "snap to wall" for furniture backs. | 4 d |
-| M5.3 | **Polygon rooms / angled walls.** Deliberately deferred: it changes the plan model, wall generation, opening parameterisation and hit-testing. Only worth it if real plans demand it. | 5 d |
-| M5.4 | **TV setup** as a documented recipe (or an HA blueprint) for the common TV/soundbar/backlight combinations; keep the Python CLI as the source of truth. | 1 d |
+| ID | Item | Status | Notes | Effort |
+|---|---|---|---|---|
+| M5.1 | **AI/MCP**: remove `agent/console.js`, `?mode=agent`, `island/`, `widgets.js`, the never-called `planMenu()` and the eager `createAgent()` — or implement a real endpoint. As shipped, the console fabricates a `trycloudflare` address and activity log and claims "private by design". Keep `plan-edit.js`: pure, validated, and the right base for the scan proposal path. | ◻ | ~1,400 lines that cannot work in this build | 0.5 d remove / 5 d implement |
+| M5.2 | Editor correctness: an undo step boundary at save; arrow-nudge moves the room's riders and openings like dragging does; `partOf` restricted to the same floor (today a part silently adopts the main room's floor); unique scene ids | ◻ | [`editor.js`](../web/src/editor/editor.js) `snapshot()` key never expires, the nudge path skips riders; `config.js` does not `unique(scene.id)` | 1 d |
+| M5.3 | Editor completeness: floor-plan image underlay with two-point scale calibration (cheapest way to model a real flat), multi-select + copy/paste across floors, room area labels, snap furniture backs to walls | ◻ | today: rectangles and cut only | 4 d |
+| M5.4 | Polygon rooms / angled walls — deferred; changes plan model, wall generation, opening parameterisation and hit-testing | ◻ | only if real plans demand it | 5 d |
+| M5.5 | TV setup as a documented recipe (or blueprint) for common TV/soundbar/backlight combinations; the Python CLI stays the source of truth | ◻ | good dry-run + ownership checks already | 1 d |
+| M5.6 | Scan page polish: job status in Chinese, "no worker seen for N minutes" using a heartbeat (overlaps M1.9), retry button | ◻ | jobs can sit in `queued` forever | 0.5 d |
 
 ---
 
-## What must not be "modernised"
+## Cross-cutting risks
 
-1. The demand-driven render loop with `wake()`/`awake` and dynamic resolution
-   ([`world.js`](../web/src/three/world.js#L939-L1026)). It is why the tablet survives 24/7.
-2. Optimistic writes + hold + settle-resync ([`store.js`](../web/src/store.js#L86-L127)). Fix the
-   gaps *inside* it; do not replace it with a state library.
-3. No `innerHTML` anywhere ([`dom.js`](../web/src/ui/dom.js#L4-L24)). The plan JSON crosses devices
-   and users; this is the property that matters.
-4. One validator, shared by the 3D layer, the editor and `check_plan.py`
-   ([`config.js`](../web/src/config.js#L149)). Keep one source of truth.
-5. `tv_setup.py`'s dry-run + ownership markers + re-read-before-write
-   ([`tv_setup.py`](../tools/tv_setup.py#L873-L881), [`tv_setup.py`](../tools/tv_setup.py#L637-L649)).
-   It should be the template for every other writer, not the exception.
+| Risk | Mitigation | Status |
+|---|---|---|
+| The plan lives in an undocumented Lovelace config blob; a future HA may validate or strip unknown keys | keep `house3d_plan_prev`, add JSON export/import, document the path (HA backups include `.storage`); long term a tiny integration with `Store` | ◻ |
+| Fork diverges on panel entry / i18n and can no longer merge upstream | land the 🔀 items first, keep big work on `local/*` branches, rebase monthly, keep `main` = upstream | ✅ branch `feat/panel-zh` |
+| `three` shader patches (the 42→58 fps win) break on upgrade; currently caret range | exact pin + headless shader-compile smoke asserting `fastShaderState` | ◻ 🔀 |
+| Panel CSS or `html` classes leak into Home Assistant | scoped CSS; `html`/`body` rules only on the standalone page; real-HA check in M0.5 | ✅ (verify in M0.5) |
+| Translation shows English mid-sentence | `t()` templates for dynamic text; missing-key report; zh screenshots in docs | ✅ partial |
+| Photo pipeline needs an NVIDIA GPU most HA boxes lack | remote-worker mode as the default; add-on only for GPU hosts | ◻ |
+
+---
+
+## Sequence
+
+**Sprint 1 — trust (M1).** M1.1 install guard · M1.3 save CAS · M1.4 draft · M1.5 recovery · M1.6
+rollback · M1.8 banner · M1.9 scan lease · M1.10 version from installed build. Exit: no path loses
+a plan or wipes `www`.
+
+**Sprint 2 — finish the product surface (M4.2 + M4.3 + M3.3).** Real-HA checklist · overlay teardown ·
+HACS packaging + release workflow · remaining Chinese strings · M3.4 language change. Exit: install
+and upgrade without SSH; UI fully Chinese; docs/screenshots current.
+
+**Sprint 3 — performance + format (M2 + M3.1 + M5.1).** Lights budget · AC idle · pointermove · composer ·
+floors/zones · event-driven state (M2.9) · bench guard · plan format v2 · remove the native-shell residue. Exit: the README's
+fps claims are reproducible in CI; the plan format can evolve; no dead "AI" surface.
+
+Then: M3.6–M3.8 (units/a11y/theme), M4.4 photo add-on, M5.2 editor features.
 
 ---
 
 ## Upstream PR queue
 
-Small, isolated, low-conflict — send these first so the fork stays close to upstream.
+Small, isolated, low-conflict — send these so `main` stays close to upstream.
 
 | # | PR | Files | LOC |
 |---|---|---|---|
@@ -153,35 +173,15 @@ Small, isolated, low-conflict — send these first so the fork stays close to up
 | 8 | Pre-filter automatic timers by linked device, cache configs | `web/src/timers.js` | ~40 |
 | 9 | Pin `three`, surface `fast shaders n/4` in the Display sheet | `web/package.json`, `web/src/three/world.js`, `web/src/ui/panel.js` | ~15 |
 | 10 | `check_plan.py` + `compileall` + `ruff` in CI | `.github/workflows/` | ~30 |
+| 11 | Device readings are not clamped by plan metadata | `web/src/store.js` | ~20 |
 
-Fork-only (upstream after they mature): `panel_custom` entry, i18n, plan format v2, editor underlay.
-
----
-
-## Risks
-
-| Risk | Mitigation |
-|---|---|
-| The plan lives in an undocumented Lovelace config blob; a future HA may validate or strip unknown keys | Keep `house3d_plan_prev`, add JSON export/import in the editor, document the path so HA backups (which include `.storage`) cover it; long term move to `panel_custom` + a tiny custom integration with `Store` |
-| Fork diverges on `panel_custom` / i18n and can no longer merge upstream | Land the 10 small PRs first, keep big changes on a `local/*` branch, rebase monthly, keep `main` = upstream |
-| `three` shader patches (the 42→58 fps win) break on a three upgrade | Exact pin + a headless shader-compile smoke asserting `fastShaderState` is fully true |
-| `panel_custom` CSS bleed breaks the dark stage | Scope every style under the custom element; keep the iframe path behind `?embed=1` for one release |
-| Photo pipeline needs an NVIDIA GPU most HA boxes lack | Document the remote-worker mode as the default; the add-on is for people with a GPU host |
+Fork-only until mature: panel entry, i18n, plan format v2, editor underlay.
 
 ---
 
-## First 7 days
+## Definition of done (personal product line)
 
-| Day | Work |
-|---|---|
-| 1 | M0.1–M0.3 (CI, templates, this roadmap committed), open M1/M2 issues |
-| 2 | M1.1 installer guard + PR #1; M2.3 + M2.4 one-liners |
-| 3 | M1.2 plan-load classification + storage visibility; M1.4 rollback keys |
-| 4 | M1.3 save CAS + draft + restore-previous |
-| 5 | M1.5 disconnect banner; M2.1 light budget |
-| 6 | M2.2 AC idle, M2.5 floors; benchmark before/after, record numbers |
-| 7 | M1.6 scan lease; open the next 5 upstream PRs; write the release notes |
-
-Definition of done for a personal-use fork: installed via HACS, UI in Chinese, no save/install path
-can lose data, the tablet reaches idle with the AC on, saves are conflict-safe, and a corrupt plan
-is one click away from recovery.
+Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;
+the wall tablet reaches idle with an AC running; two editors cannot silently overwrite each other; a
+corrupt plan is one click from recovery; CI runs build + plan check + a bench guard on every PR; there
+is no feature in the UI that cannot work.
