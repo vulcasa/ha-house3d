@@ -443,7 +443,9 @@ export async function saveStoredPlan(plan, { base = null } = {}) {
   const cfg = await readPlanStore();
   const current = cfg?.house3d_plan || null;
   // Compare and swap: refuse to overwrite a plan that changed since this editor loaded it.
-  if (base != null && canon(current) !== canon(base)) {
+  // The editor passes the canonical string it started from (so a draft can compare it too);
+  // a raw plan object is accepted as well.
+  if (base != null && canon(current) !== (typeof base === 'string' ? base : canon(base))) {
     throw new PlanConflictError('The plan changed elsewhere', current);
   }
   await hass.callWS({ type: 'lovelace/config/save', url_path: STORE, config: {
