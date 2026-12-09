@@ -387,6 +387,14 @@ overruled with one line.
     uncompressed layers would avoid this. The sandbox credentials live only in
     `~/house3d-sandbox/.env` (600) on Hermes; the repository has the seed config, never the secrets.
 
+44. **A dashboard card lives in a shadow root, and the embedded entry now assumes that.** Home
+    Assistant renders `custom:house3d-card` inside its own shadow tree: `document.getElementById`
+    cannot see `#app`, document styles do not cross the boundary, and `html.ios` selectors never
+    match there. `panel-entry.js` therefore passes the mount point and the module base URL, mirrors
+    the stylesheet into the card's root, and restates the full-bleed layout as `:host` rules
+    (`:host #app`, not `:host > #app`, which did not apply in the harness). The standalone page and
+    the overlays keep the document path.
+
 ## Definition of done (personal product line)
 
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;
