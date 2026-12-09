@@ -31,7 +31,7 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 | M0.3 | Issue/PR templates and labels: `data-loss`, `perf`, `ha-compat`, `i18n` | ◻ | Every M1/M2 item exists as an issue with evidence and acceptance |
 | M0.4 | Docs for the new embedding: [`PANEL.zh-CN.md`](PANEL.zh-CN.md), screenshots, README install section | ✅ | Reader can install the card *and* the YAML panel without reading source |
 | M0.5 | Local harness for the embedded build (a page that injects a fake `hass`, optionally delayed) kept in `web/` as a dev fixture | ◻ (an ad-hoc one validated this milestone) | Harness committed and used by the bench and language tests |
-| M0.6 | **Disposable Home Assistant sandbox**: `docker compose` on the existing Docker host (Hermes, 192.168.2.64) with a throwaway `config/` volume, the `demo:` integration plus a few template lights/switches, port 8124, and a `sandbox/reset.sh` that wipes and recreates it. Never pointed at the production plan or devices. | ◻ | `docker compose up` gives a clean HA in minutes; reset returns it to the same state; no production data in the volume |
+| M0.6 | **Disposable Home Assistant sandbox**: `docker compose` on the existing Docker host (Hermes, 192.168.2.64) with a throwaway `config/` volume, the `demo:` integration plus a few template lights/switches, port 8124, and a `sandbox/reset.sh` that wipes and recreates it. Never pointed at the production plan or devices. | ✅ | `docker compose up` gives a clean HA in minutes; reset returns it to the same state; no production data in the volume |
 
 ---
 
@@ -135,7 +135,7 @@ work goes back into M1/M2 as a priority fix and the checklist runs again.
 
 | ID | Item | Status | Acceptance |
 |---|---|---|---|
-| M6.1 | **Smoke checklist, on the sandbox**: the module resource appears under Settings → Dashboards → Resources; the card fills the panel view; the editor and scan overlays cover the page and close cleanly; kiosk hides the sidebar/header on the supported HA release; a non-admin user sees the real plan (not the demo); the UI follows the user's language; `panel_custom` YAML path works; an install → upgrade → reload cycle picks up the new build; a corrupt plan recovers from `house3d_plan_prev` | ◻ | Checklist passes on the M0.6 sandbox for every release; results recorded in the release notes; failures block the release |
+| M6.1 | **Smoke checklist, on the sandbox**: the module resource appears under Settings → Dashboards → Resources; the card fills the panel view; the editor and scan overlays cover the page and close cleanly; kiosk hides the sidebar/header on the supported HA release; a non-admin user sees the real plan (not the demo); the UI follows the user's language; `panel_custom` YAML path works; an install → upgrade → reload cycle picks up the new build; a corrupt plan recovers from `house3d_plan_prev` | ▶ | Checklist passes on the M0.6 sandbox for every release; results recorded in the release notes; failures block the release |
 | M6.2 | **Production rollout, read-only checks only**: `setup_dashboard.py --dry-run` first (resource URL + view diff); back up the current `/config/www/house3d` directory and the `house-3d` dashboard config; deploy; then open the dashboard, confirm the resource URL, language, no console errors and one real switch; documented one-command rollback (restore the directory + dashboard config). No destructive tests, no plan edits, no non-admin experiments on production. | ◻ | Deploy and rollback both rehearsed on the sandbox first; production verification touches nothing but reads |
 
 ---
@@ -379,6 +379,13 @@ overruled with one line.
     very scan the user is tracing — the first screenshot of this run showed a completely invisible
     image once rooms covered it. It changes nothing when there is no visible underlay, and the
     furniture, labels and selection outlines stay fully opaque.
+
+43. **The sandbox image was loaded, not pulled.** Home Assistant's `stable` layers are
+    zstd-compressed and Docker 20.10 on Hermes fails with `archive/tar: invalid tar header`; the
+    layers were decompressed and rebuilt into a legacy `docker load` archive (amd64 manifest
+    digest in `sandbox/README.zh-CN.md`). A newer Docker or a registry mirror that serves
+    uncompressed layers would avoid this. The sandbox credentials live only in
+    `~/house3d-sandbox/.env` (600) on Hermes; the repository has the seed config, never the secrets.
 
 ## Definition of done (personal product line)
 
