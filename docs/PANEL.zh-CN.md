@@ -94,7 +94,7 @@ HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=<长期令牌> python3 tools
 
 ```yaml
 panel_custom:
-  - name: house3d
+  - name: house3d-panel          # 必须是已注册元素名：house3d-panel 或 house3d-card；要带连字符
     sidebar_title: House 3D
     sidebar_icon: mdi:home-floor-3
     url_path: house-3d
@@ -103,7 +103,7 @@ panel_custom:
     require_admin: false
 ```
 
-改完需要重启 Home Assistant。面板模式下同样享受原生 `hass`，编辑器和扫描页照样以覆盖层打开。
+改完需要重启 Home Assistant。`name` 会变成元素标签，必须是 `house3d-panel`（或 `house3d-card`）——`house3d` 没有连字符，不是合法的自定义元素名。面板模式下同样享受原生 `hass`，编辑器和扫描页照样以覆盖层打开；`panel_custom` 的 `ha-panel-custom` 外层高度是 auto，`house3d-panel` 会自己撑满 100vh。
 
 ## 2. 中文界面
 

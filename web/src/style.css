@@ -746,6 +746,8 @@ html.ios #app *, html.ios .house3d-overlay * { -webkit-tap-highlight-color: tran
 /* house3d: embedded as a panel/card, the element itself paints the dark stage; the Home
    Assistant page behind it is never restyled. */
 house3d-panel, house3d-card { display: block; position: relative; width: 100%; height: 100%; background: var(--bg); }
+/* panel_custom's wrapper has height:auto; the element itself supplies the viewport height. */
+house3d-panel.house3d-panel-view { width: 100%; }
 house3d-panel > #app, house3d-card > #app { height: 100%; }
 /* house3d: a dashboard card dropped into an ordinary (non-panel) view has no height to fill:
    height:100% resolves against an auto parent, so the 3D stage would collapse to a strip. Give

@@ -115,6 +115,14 @@ class House3DPanel extends HTMLElement {
     injectStyles(this);
     if (this.#started) return;
     this.#started = true;
+    // `panel_custom` (embed_iframe: false) puts the element directly under <ha-panel-custom>,
+    // whose height is auto; without a height the viewer is a 0 px strip. A dashboard card lives
+    // in a sized card wrapper instead, so only the panel case needs the viewport height.
+    if (this.closest('ha-panel-custom')) {
+      this.classList.add('house3d-panel-view');
+      this.style.height = '100vh';
+      this.style.minHeight = '100vh';
+    }
     this.#app = document.createElement('div');
     this.#app.id = 'app';
     this.#app.lang = currentLang() === 'zh' ? 'zh-Hans' : 'en';
