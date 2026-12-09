@@ -262,13 +262,13 @@ export async function bootEditor(root, options = {}) {
 
   const nameInput = h('input.title-input', { value: doc.name || 'Home', spellcheck: 'false', 'aria-label': 'Home name' });
   nameInput.addEventListener('input', () => { snapshot('name'); doc.name = nameInput.value; touch({ inspector: sel.kind === 'home' }); });
-  const status = h('div.status');
+  const status = h('div.status', { role: 'status', 'aria-live': 'polite' });
   const saveBtn = h('button.btn.primary', { onclick: save }, icon('check', 15, 2.4), 'Save & apply');
   const hint = h('div.hint', 'Tap to select · drag what is selected · drag its round handle to turn it · pinch to zoom');
   const levelBar = h('div.levels', { role: 'tablist', 'aria-label': 'Floors' });
   // An empty floor says how to start it.
   const emptyCard = h('div.empty-card');
-  const toastEl = h('div.toast');
+  const toastEl = h('div.toast', { role: 'status', 'aria-live': 'polite' });
 
   const sidebar = h('aside.side');
   const plan = sv('svg', { class: 'plan', tabindex: 0 });
@@ -782,6 +782,12 @@ export async function bootEditor(root, options = {}) {
   const roomName = (id) => doc.rooms.find((r) => r.id === id)?.name || id || '';
   const roomAt = ([x, z]) => levelRooms().find((r) => x >= r.rect[0] && x <= r.rect[0] + r.rect[2] && z >= r.rect[1] && z <= r.rect[1] + r.rect[3]);
 
+  // Keyboard: a div[role=button] row must answer Enter and Space like a button.
+  const onActivate = (run) => (ev) => {
+    if (ev.target !== ev.currentTarget) return; // a nested delete button has its own keys
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); run(); }
+  };
+
   function renderSidebar() {
     const nodes = [h(`button.row.home-row${sel.kind === 'home' ? '.active' : ''}`, { onclick: () => select({ kind: 'home' }) },
       icon('home', 15), h('span.row-name', 'Home settings')),
@@ -796,6 +802,7 @@ export async function bootEditor(root, options = {}) {
       const active = sel.kind === 'level' && sel.id === l.id;
       nodes.push(h(`div.row.level-row${active ? '.active' : ''}${l.id === level ? '.current' : ''}`, {
         role: 'button', tabindex: 0, onclick: () => { setLevel(l.id); select({ kind: 'level', id: l.id }); },
+        onkeydown: onActivate(() => { setLevel(l.id); select({ kind: 'level', id: l.id }); }),
       }, icon('layers', 14, 2), h('span.row-name', { 'i18n': false }, floorText(l.name)), h('span.row-sub', tf('{n} rooms', { n: levelRooms(l.id).length })),
       list.length > 1 ? h('button.del', { title: 'Remove this floor', 'aria-label': tf('Remove {name}', { name: l.name }), onclick: (e) => { e.stopPropagation(); removeLevel(l.id); } }, icon('close', 13, 2.4)) : null));
     }
@@ -809,7 +816,8 @@ export async function bootEditor(root, options = {}) {
         if (!here(kind, item)) return;
         const [name, sub] = rowLabel(kind, item);
         const active = sel.kind === kind && sel.index === index;
-        nodes.push(h(`div.row${active ? '.active' : ''}`, { role: 'button', tabindex: 0, onclick: () => select({ kind, index }) },
+        nodes.push(h(`div.row${active ? '.active' : ''}`, { role: 'button', tabindex: 0, onclick: () => select({ kind, index }),
+          onkeydown: onActivate(() => select({ kind, index })) },
           h('span.row-name', { 'i18n': false }, name),
           isLinked(item) ? h('span.linked', { title: 'Linked to a real device' }, icon('link', 12, 2.2)) : null,
           h('span.row-sub', { 'i18n': false }, sub),
@@ -2283,6 +2291,7 @@ export async function bootEditor(root, options = {}) {
       spaceHeld = true;
       plan.classList.add('can-pan');
     } else if (ev.key === 'Escape') {
+      if (isPhone && phone?.escape?.()) return;
       if (sel.kind !== 'home') select({ kind: 'home' });
     } else if (key === 'r' && !cmd) {
       rotate(ev.shiftKey ? 15 : 90);
@@ -2333,16 +2342,16 @@ export async function bootEditor(root, options = {}) {
   // (add, items, 3D, home) and the inspector as a sheet that rises when something is picked.
   function buildPhoneLayout() {
     const canvas = h('main.canvas');
-    const sheet = h('section.p-sheet', { 'aria-label': 'Details' });
+    const sheet = h('section.p-sheet', { role: 'dialog', 'aria-modal': 'true', tabindex: -1, 'aria-label': 'Details' });
     const grip = h('div.p-grip', { role: 'button', 'aria-label': 'Resize details' }, h('span'));
     const scrim = h('div.p-scrim');
-    const listSheet = h('section.p-modal', { 'aria-label': 'Items' });
-    const addSheet = h('section.p-modal.p-add', { 'aria-label': 'Add' });
-    const confirmSheet = h('section.p-modal.p-confirm', { 'aria-label': 'Unsaved changes' });
+    const listSheet = h('section.p-modal', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Items' });
+    const addSheet = h('section.p-modal.p-add', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Add' });
+    const confirmSheet = h('section.p-modal.p-confirm', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Unsaved changes' });
     const undoBtn = h('button.p-icon', { 'aria-label': 'Undo', onclick: () => { stepHistory(undo, redo); haptic('light'); } }, icon('undo', 19, 2.1));
     const redoBtn = h('button.p-icon', { 'aria-label': 'Redo', onclick: () => { stepHistory(redo, undo); haptic('light'); } }, icon('redo', 19, 2.1));
     const doneBtn = h('button.p-save', { onclick: () => (dirty ? save() : close()) });
-    const issue = h('div.p-issue');
+    const issue = h('div.p-issue', { role: 'status', 'aria-live': 'polite' });
     const fitBtn = h('button.p-float', { 'aria-label': 'Show the whole floor', onclick: () => { reveal(); haptic('light'); } }, icon('fit', 18, 2));
     const tool = (name, label, onclick) => h('button.p-tool', { onclick }, icon(name, 22, 1.9), h('span', label));
     const view3d = tool('box', '3D', () => setShow3D(!ui.show3D));
@@ -2381,12 +2390,20 @@ export async function bootEditor(root, options = {}) {
     root.replaceChildren(shell);
 
     /* sheet: closed, peek (the bottom part of the screen) or full */
+    let lastSheetFocus = null;
     function setSheet(next) {
+      if (next !== 'closed' && ui.sheet === 'closed') lastSheetFocus = document.activeElement;
       ui.sheet = next;
       sheet.dataset.state = next;
       shell.dataset.sheet = next;
       sheet.style.height = '';
-      document.activeElement?.blur?.();
+      if (next === 'closed') {
+        lastSheetFocus?.focus?.();
+        lastSheetFocus = null;
+        document.activeElement?.blur?.();
+      } else {
+        setTimeout(() => sheet.focus?.({ preventScroll: true }), 0);
+      }
     }
     let gripDrag = null;
     // Docked beside the plan on a wide screen (editor.css), the details have no height to drag.
@@ -2595,6 +2612,11 @@ export async function bootEditor(root, options = {}) {
         }
         nodes.push(h('button.p-icon', { 'aria-label': 'Close details', onclick: closeSheet }, icon('down', 20, 2.2)));
         return h('div.p-head-actions', nodes);
+      },
+      escape() {
+        if ([listSheet, addSheet, confirmSheet].some((el) => el.classList.contains('open'))) { closeModals(); return true; }
+        if (ui.sheet !== 'closed') { closeSheet(); return true; }
+        return false;
       },
       refresh() {
         doneBtn.textContent = dirty ? tr('Save') : tr('Done');

@@ -943,6 +943,8 @@ html.ios .card.relayout .panel:not(.hidden), html.ios .card.relayout .sheet:not(
   #app *, #app *::before, #app *::after, .house3d-overlay *, .house3d-overlay *::before, .house3d-overlay *::after {
     animation-duration: 1ms !important; transition-duration: 1ms !important;
   }
+  .card.relayout, .stage canvas { animation: none !important; transition: none !important; }
+  .house3d-lang-bar { transition: none !important; }
 }
 
 /* house3d: Home Assistant group chips */

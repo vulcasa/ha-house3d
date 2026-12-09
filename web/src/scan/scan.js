@@ -75,8 +75,8 @@ export async function bootScan(root, options = {}) {
   const camera = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
   const gallery = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
   const grid = h('div.scan-grid');
-  const count = h('span.scan-count');
-  const status = h('div.scan-status');
+  const count = h('span.scan-count', { role: 'status', 'aria-live': 'polite' });
+  const status = h('div.scan-status', { role: 'status', 'aria-live': 'polite' });
   const go = h('button.btn.primary.wide', { onclick: upload }, icon('check', 15, 2.4), 'Upload & build plan');
   const jobsBox = h('div.scan-jobs');
 

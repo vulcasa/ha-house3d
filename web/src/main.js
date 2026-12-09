@@ -24,6 +24,9 @@ const DEMO_PLANS = [
   { id: 'house', name: 'Demo · House on two floors' },
 ];
 const STAGE_INSETS = [62, 50]; // header above, panel overlap below
+// house3d: respect the system's reduced-motion setting for the authored intro (the WebGL camera
+// wall-sink lives in three/, edited elsewhere; the intro is the part this entry point can skip).
+const reduceMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
 
 const app = document.getElementById('app');
 if (isNative) document.documentElement.classList.add('native');
@@ -255,7 +258,7 @@ async function boot() {
     const next = phoneLayout(innerWidth, innerHeight, fold, layoutPin());
     const wide = innerWidth >= 600;
     // Opening a Duo replays the sweep the panel plays when it appears.
-    if (layout && wide && !wasWide) world.intro();
+    if (layout && wide && !wasWide && !reduceMotion) world.intro();
     wasWide = wide;
     if (sameLayout(layout, next)) return;
     const moved = layout && layout.kind !== next.kind;
@@ -286,7 +289,7 @@ async function boot() {
   applyInsets();
   new ResizeObserver(() => (isPhone ? applyInsets() : world.resize())).observe(panel.canvas);
 
-  const show = () => { world.setRunning(true); world.intro(); };
+  const show = () => { world.setRunning(true); if (!reduceMotion) world.intro(); };
   const hide = () => { world.setRunning(false); };
   incoming.shown = show;
   incoming.hidden = () => { hide(); panel.closeSheet(); if (panel.room !== 'all') panel.selectRoom('all'); };

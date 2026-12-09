@@ -107,9 +107,9 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       h('button.pill', { onclick: () => bulk(true) }, 'All on'),
       h('button.pill', { onclick: () => bulk(false) }, 'All off')),
     h('div.devices', grid));
-  const sheet = h('section.sheet.hidden');
+  const sheet = h('section.sheet.hidden', { role: 'dialog', 'aria-modal': 'true', tabindex: -1, 'aria-label': 'Details' });
   sheet.inert = true;
-  const toastEl = h('div.panel-toast');
+  const toastEl = h('div.panel-toast', { role: 'status', 'aria-live': 'polite' });
   // house3d: a function of its own (it was only a method of the returned panel, so the panel's own
   // toast(...) calls - media errors, "critical", the timer and Display notices - threw instead)
   function toast(text, ai = null) {
@@ -121,7 +121,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     clearTimeout(toastEl.timer);
     toastEl.timer = setTimeout(() => toastEl.classList.remove('show'), 3200);
   }
-  const confirmEl = h('div.confirm.hidden'); // house3d: "Turn the TV off?"
+  const confirmEl = h('div.confirm.hidden', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Confirm' }); // house3d: "Turn the TV off?"
   const ringEl = h('div.ring.hidden');          // house3d: "which one did you mean?"
 
   // A home on several floors: one button per floor under the 3D model, lowest first.
@@ -142,7 +142,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   }, icon('fit', 15, 2));
 
   // House Assistant unreachable: say so, instead of showing the last snapshot as if it were live.
-  const offlineEl = h('div.offline-bar', { hidden: true },
+  const offlineEl = h('div.offline-bar', { hidden: true, role: 'status', 'aria-live': 'polite' },
     h('span', 'Home Assistant disconnected · showing the last known state'), h('span.offline-hint', 'Reconnects automatically'));
   const clip = h('div.card-clip',
     h('div.stage', canvas, floors, viewReset),
@@ -316,6 +316,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     el.addEventListener('pointerup', finish);
     el.addEventListener('pointercancel', finish);
     el.addEventListener('keydown', (ev) => {
+      if (ev.target !== el) return;
       if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); toggleLight(cfg.id); }
     });
 
@@ -359,7 +360,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         const on = !state.acs[cfg.id].on;
         confirmPower(cfg, on, () => { haptic('medium'); store.setAC(cfg.id, { on }); });
       } }, icon('power', 16, 2.2)));
-    el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') openSheet({ kind: 'ac', id: cfg.id }); });
+    el.addEventListener('keydown', (ev) => { if (ev.target !== el) return; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openSheet({ kind: 'ac', id: cfg.id }); } });
     let shownMode = null;
     return {
       el, cfg, kind: 'ac',
@@ -402,15 +403,26 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   // its plan says "confirm": false; any device with "confirmOff": true asks before going off.
   const isMediaCfg = (cfg) => ['tv', 'soundbar'].includes(cfg?.type) || (cfg?.link?.id || '').startsWith('media_player.');
   const needsConfirm = (cfg, on) => (cfg?.confirm === true || (isMediaCfg(cfg) && cfg?.confirm !== false)) || (!on && cfg?.confirmOff === true);
+  let confirmFocus = null;
   function confirmPower(cfg, on, run) {
     if (!needsConfirm(cfg, on)) { run(); return; }
-    const close = () => { confirmEl.classList.add('hidden'); confirmEl.replaceChildren(); };
+    confirmFocus = document.activeElement;
+    const onKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
+    const close = () => {
+      document.removeEventListener('keydown', onKey, true);
+      confirmEl.classList.add('hidden');
+      confirmEl.replaceChildren();
+      confirmFocus?.focus?.();
+      confirmFocus = null;
+    };
     confirmEl.replaceChildren(h('div.confirm-box',
       h('div.confirm-title', on ? tf('Turn {name} on?', { name: cfg.name }) : tf('Turn {name} off?', { name: cfg.name })),
       h('div.confirm-actions',
         h('button.pill', { onclick: close }, 'Cancel'),
         h('button.pill.primary', { onclick: () => { close(); run(); } }, on ? 'Turn on' : 'Turn off'))));
     confirmEl.classList.remove('hidden');
+    document.addEventListener('keydown', onKey, true);
+    confirmEl.querySelector('.primary')?.focus();
     // house3d: a tile asks on its pointerup; the click of that same tap lands on the backdrop right
     // after, and closed the question at once. The backdrop only closes it once it has been up a moment.
     const opened = performance.now();
@@ -446,8 +458,10 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   /* ---------- sheets ---------- */
 
   let sheetView = null;
+  let sheetFocus = null;
 
   function openSheet(target) {
+    if (!ui.sheet) sheetFocus = document.activeElement;
     ui.sheet = target;
     if (target.kind === 'group') groupHooks?.show(groupsById.get(target.id), true);
     sheetView = target.kind === 'display' ? displaySheet() : target.kind === 'ac' ? acSheet(target.id) : target.kind === 'group' ? groupSheet(target.id)
@@ -461,6 +475,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     panel.inert = true;
     sheet.inert = false;
     card.classList.add('detail');
+    sheet.focus?.({ preventScroll: true });
     hideTooltip();
     if (target.kind !== 'display') onFocus(target.kind === 'ac' ? target : { kind: 'room', id: store.lightCfg.get(target.kind === 'group' ? groupsById.get(target.id).members[0] : target.id).room });
     update();
@@ -477,6 +492,8 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     panel.inert = false;
     sheet.inert = true;
     card.classList.remove('detail');
+    sheetFocus?.focus?.();
+    sheetFocus = null;
     onFocus(ui.room === 'all' ? null : { kind: 'room', id: ui.room });
     update();
     return true;

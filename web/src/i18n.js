@@ -803,6 +803,7 @@ const ZH = {
   "Follow the TV picture": "跟随电视画面",
   "its colour comes from the top of the TV screen": "颜色取自电视画面顶部",
   "Language changed · tap to apply": "语言已更改 · 点击应用",
+  "Confirm": "确认",
   'A room': '房间',
   'A light': '灯具',
   'An AC': '空调',
