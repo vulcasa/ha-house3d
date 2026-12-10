@@ -20,6 +20,15 @@ First HACS-ready build of the product-line fork.
   lower lamp glare (measured −41% mean luminance at night).
 - M6.1 acceptance 12/12 on the disposable HA sandbox ([docs/M6-REPORT.md](docs/M6-REPORT.md)).
 
+## v0.2.5 — 2026-12-10
+
+- **Wall clearance relaxed to 1 cm** (was 6 cm) for furniture in both the editor hints and
+  `check_plan.py`; a bed or sofa can sit close to the wall again.
+- **Furniture spanning merged rooms** is accepted: the editor's placement check now tests the union
+  of the room's rectangles instead of each rectangle separately, so a piece across the seam of a
+  merged “客厅” no longer reports “sticks out of the room”. Wall clearance and door checks still use
+  the real room walls (internal seams are not walls).
+
 ## v0.2.4 — 2026-12-10
 
 - **Custom cabinet builder (MVP)**: one `cabinet` furniture type with six families, module strip

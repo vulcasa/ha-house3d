@@ -1036,7 +1036,7 @@ export async function bootEditor(root, options = {}) {
   // and opening-on-a-wall checks stay in check_plan.py (they are whole-plan checks, not per-drag).
   const EXT_HALF = 0.1;
   const INT_HALF = 0.05;
-  const WALL_CLEAR = 0.06;
+  const WALL_CLEAR = 0.01;
   const OVERLAP_EPS = 0.005;
   const DOOR_CLEAR = 0.7;
   const WINDOW_NEAR = 0.35;
@@ -1127,6 +1127,25 @@ export async function bootEditor(root, options = {}) {
   function polyInside(poly, [x, z, w, d], eps = 1e-6) {
     return poly.every(([px, pz]) => px >= x - eps && px <= x + w + eps && pz >= z - eps && pz <= z + d + eps);
   }
+  // A room made of merged rectangles is one room: a piece may span the seam. Checking each
+  // rectangle separately would reject a bed that crosses from one part into the other.
+  function polyInRects(poly, rects, eps = 1e-6) {
+    if (rects.some((rect) => polyInside(poly, rect, eps))) return true;
+    const insideAny = ([x, z]) => rects.some(([rx, rz, rw, rd]) => x >= rx - eps && x <= rx + rw + eps
+      && z >= rz - eps && z <= rz + rd + eps);
+    // Sample the boundary densely; for a convex footprint in a union of rooms this is enough, and
+    // the centroid catches a polygon bridging an L-shaped notch.
+    for (let i = 0; i < poly.length; i++) {
+      const [x1, z1] = poly[i];
+      const [x2, z2] = poly[(i + 1) % poly.length];
+      const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) / 0.05));
+      for (let k = 0; k <= n; k++) {
+        const t = k / n;
+        if (!insideAny([x1 + (x2 - x1) * t, z1 + (z2 - z1) * t])) return false;
+      }
+    }
+    return insideAny([poly.reduce((a, [x]) => a + x, 0) / poly.length, poly.reduce((a, [, z]) => a + z, 0) / poly.length]);
+  }
   // Smallest overlap depth of two convex polygons along their edge normals (<= 0: apart).
   function penetration(p, q) {
     let best = Infinity;
@@ -1202,7 +1221,7 @@ export async function bootEditor(root, options = {}) {
       const room = roomAtPoint(f.pos, rooms);
       if (!room) { add(key, tf('{name} is outside every room on this floor', { name })); continue; }
       const rects = groupRects(room).map((r) => r.rect);
-      if (!rects.some((rect) => polyInside(poly, rect))) {
+      if (!polyInRects(poly, rects)) {
         add(key, tf('{name} sticks out of {room}', { name, room: roomName(room.id) }));
       }
       const front = [Math.sin(((f.rot || 0) * Math.PI) / 180), Math.cos(((f.rot || 0) * Math.PI) / 180)];

@@ -59,7 +59,7 @@ import subprocess
 import sys
 
 EXT_HALF, INT_HALF = 0.10, 0.05   # half wall thickness (house.js EXT_T / INT_T)
-CLEAR = 0.06                      # rule 1 clearance from a wall face
+CLEAR = 0.01                      # rule 1 clearance from a wall face (v0.2.5: 6 cm was too strict)
 TOUCH = 0.02                      # a wall-mounted back may stand this far off the face
 BED_WALL = 0.15                   # a headboard this close to a wall face is "against" it
 DOOR_CLEAR = 0.7
