@@ -2543,6 +2543,17 @@ export async function bootEditor(root, options = {}) {
     item.modules = list.length ? list.slice(0, 12) : [{ kind: 'door' }];
   }
 
+  // Depth grows towards the room, not into the wall: keep the back where it was, so a fitted
+  // cabinet does not float when its depth (or its family's default depth) changes.
+  function cabinetKeepBack(item, beforeDepth) {
+    if (!Array.isArray(item.pos)) return;
+    const delta = cabinetLayout(item).depth - beforeDepth;
+    if (Math.abs(delta) < 1e-9) return;
+    const r = ((item.rot || 0) * Math.PI) / 180;
+    item.pos[0] = fix(item.pos[0] + Math.sin(r) * delta / 2);
+    item.pos[1] = fix(item.pos[1] + Math.cos(r) * delta / 2);
+  }
+
   // Butts a dragged cabinet up against the run beside it on the same wall (the report's "整排对齐":
   // independent items, joined by snapping, not a group object). Only a side gap under 8 cm snaps.
   function joinCabinetRun(item) {
@@ -2591,9 +2602,11 @@ export async function bootEditor(root, options = {}) {
             snapshot(`cabinetFamily${sel.index}`);
             // The family switches the sizes, plinth, worktop and front to its defaults; colours and
             // the handle stay, so a finished look can be carried to another family.
+            const beforeDepth = cabinetLayout(item).depth;
             if (key !== 'wall') delete item.y;
             Object.assign(item, cabinetDefaultItem(key));
             delete item.top;
+            cabinetKeepBack(item, beforeDepth);
             try { localStorage.setItem(CAB_PREF_KEY, key); } catch { /* private mode */ }
             touch();
           },
@@ -2612,16 +2625,7 @@ export async function bootEditor(root, options = {}) {
           const before = key === 'depth' ? cabinetLayout(item).depth : 0;
           if (v === '' || v == null) delete item[key];
           else item[key] = v;
-          // house3d CABINET: depth grows towards the room, not into the wall: the back stays put,
-          // so a fitted cabinet does not float after the slider changes its depth.
-          if (key === 'depth' && Array.isArray(item.pos)) {
-            const delta = cabinetLayout(item).depth - before;
-            if (Math.abs(delta) > 1e-9) {
-              const r = ((item.rot || 0) * Math.PI) / 180;
-              item.pos[0] = fix(item.pos[0] + Math.sin(r) * delta / 2);
-              item.pos[1] = fix(item.pos[1] + Math.cos(r) * delta / 2);
-            }
-          }
+          if (key === 'depth') cabinetKeepBack(item, before);
         },
         parse: optNum,
       });
