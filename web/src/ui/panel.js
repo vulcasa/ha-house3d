@@ -16,6 +16,7 @@ import { layoutPin, setLayoutPin, gfx, setGfx, resetGfx, GFX_PRESETS, gfxCustomi
 import { QUALITY } from '../three/quality.js';
 
 const MODE_LABEL = { cool: 'Cool', heat: 'Heat', dry: 'Dry', fan: 'Fan', auto: 'Auto' };
+const VACUUM_LABEL = { docked: 'Docked', cleaning: 'Cleaning', returning: 'Returning', paused: 'Paused', error: 'Error', idle: 'Idle' };
 const FAN_LABEL = { auto: 'Auto', low: 'Low', medium: 'Medium', high: 'High', turbo: 'Turbo' };
 const SWING_LABEL = { swing: 'Swing', l1: 'L1', l2: 'L2', l3: 'L3', l4: 'L4', l5: 'L5', off: 'Off' };
 const SWATCHES = ['#ff5a4f', '#ff9a3c', '#ffd84a', '#5fe08a', '#42d6e8', '#4f8dff', '#8b5cff', '#ff5fc4'];
@@ -35,6 +36,17 @@ const css = (c) => `#${c.getHexString()}`;
 
 function lightStatus(cfg, s) {
   if (cfg.type === 'bike') return s.on ? tr('Charging') : tr('Not charging'); // house3d: its charger's plug
+  // house3d: a robot vacuum reports its mode and battery; a curtain its position and direction.
+  if (cfg.type === 'vacuum') {
+    const mode = tr(VACUUM_LABEL[s.mode] || VACUUM_LABEL.idle);
+    return Number.isFinite(s.battery) ? tf('{mode} · {battery}% battery', { mode, battery: Math.round(s.battery) }) : mode;
+  }
+  if (cfg.type === 'curtain') {
+    const p = Math.round(s.position ?? (s.on ? 100 : 0));
+    if (s.moving === 1) return tf('Opening · {p}%', { p });
+    if (s.moving === -1) return tf('Closing · {p}%', { p });
+    return p > 0 ? tf('{p}% open', { p }) : tr('Closed');
+  }
   if (!s.on) return tr('Off');
   // house3d: a ceiling fan runs only what its pull-strings leave on
   if (cfg.type === 'ceilingFan') {
@@ -253,7 +265,8 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   function lightTile(cfg) {
     const dimmable = cfg.capabilities.includes('brightness');
     // house3d: an auto-off timer also gives a plain device a sheet (timer sources arrive later)
-    const hasSheet = () => cfg.capabilities.length > 0 || isMedia(cfg) || timerSources.has(cfg.id);
+    const hasSheet = () => cfg.capabilities.length > 0 || isMedia(cfg)
+      || timerSources.has(cfg.id) || cfg.type === 'vacuum' || cfg.type === 'curtain';
     const sub = h('div.tile-sub');
     // A phone has no room for the button: touching and holding the tile opens the sheet there.
     const more = !isPhone
@@ -321,7 +334,8 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         const s = state.lights[cfg.id];
         el.classList.toggle('on', s.on);
         el.style.setProperty('--c', css(lightColor(s, tmp)));
-        el.style.setProperty('--level', s.on ? String(s.brightness) : '0');
+        el.style.setProperty('--level', cfg.type === 'curtain' ? String((s.position ?? 0) / 100)
+          : s.on ? String(s.brightness) : '0');
         // On a phone the group heading above the tile already names the room.
         const timer = timers.get(cfg.id);
         const status = timer ? `${lightStatus(cfg, s)} · ${tf('off in {time}', { time: shortLeft(timer.left) })}` : lightStatus(cfg, s);
@@ -1087,6 +1101,28 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     const nodes = [sheetHead(cfg.name, sub, powerBtn), h('div.readout', big.el)];
     const sliders = {};
 
+    // house3d: a robot vacuum is driven by mode, not brightness; a curtain by position 0–100.
+    if (cfg.type === 'vacuum') {
+      const act = (label, mode) => h('button.pill', {
+        onclick: () => { haptic('tick'); set({ mode }); },
+      }, tr(label));
+      nodes.push(h('div.slider-row', act('Start', 'cleaning'), act('Pause', 'paused'), act('Dock', 'docked'), act('Stop', 'idle')));
+      nodes.push(h('div.sheet-note', icon('vacuum', 20),
+        tr('Tap the tile to start or pause; Dock sends it back to its charging base.')));
+    }
+    if (cfg.type === 'curtain') {
+      sliders.position = createSlider({
+        min: 0, max: 100, step: 5, value: Math.round(s().position ?? (s().on ? 100 : 0)), detent: 5,
+        onInput: (v) => set({ position: v }),
+      });
+      nodes.push(h('div.slider-row',
+        h('button.pill', { onclick: () => { haptic('tick'); set({ on: true }); } }, tr('Open')),
+        sliders.position.el,
+        h('button.pill', { onclick: () => { haptic('tick'); set({ on: false }); } }, tr('Close'))));
+      nodes.push(h('div.sheet-note', icon('curtain', 20),
+        tr('0% is closed and 100% is open; the fabric follows the motor position.')));
+    }
+
     if (caps.includes('brightness')) {
       sliders.brightness = createSlider({
         min: 5, max: 100, value: Math.round(s().brightness * 100), gradient: DIM_GRADIENT, detent: 5,
@@ -1126,7 +1162,7 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
       pad = createColorPad({ value: s().color, onInput: (c) => set({ on: true, color: c }) });
       swatches = SWATCHES.map((c) => h('button.swatch', { 'aria-label': tf('Colour {hex}', { hex: c }), vars: { '--sw': c }, onclick: () => { haptic('light'); set({ on: true, color: c }); } }));
       nodes.push(h('div.field-label', h('span', 'Colour'), colorLabel), pad.el, h('div.swatches', swatches));
-    } else {
+    } else if (cfg.type !== 'vacuum' && cfg.type !== 'curtain') {
       nodes.push(h('div.sheet-note', icon(cfg.type, 20),
         tf('{room} · drag across a light tile to dim it, or {action} the lamp in the 3D view to toggle.', {
           room: roomName.get(cfg.room), action: isPhone ? tr('tap') : tr('click'),
@@ -1142,9 +1178,18 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
         if (followBtn) followBtn.classList.toggle('on', entityState(followId)?.state === 'on');
         timerBox?.update();
         if (group) sub.replaceChildren(...group.sub());
-        else sub.replaceChildren(roomName.get(cfg.room), ' · ', h('b', l.on ? 'On' : 'Off'));
-        big.set(caps.includes('brightness') ? Math.round(l.brightness * 100) : l.on ? 100 : 0, !l.on);
+        else if (cfg.type === 'vacuum') {
+          sub.replaceChildren(roomName.get(cfg.room), ' · ', h('b', tr(VACUUM_LABEL[l.mode] || VACUUM_LABEL.idle)),
+            Number.isFinite(l.battery) ? ` · ${Math.round(l.battery)}%` : '');
+        } else if (cfg.type === 'curtain') {
+          sub.replaceChildren(roomName.get(cfg.room), ' · ', h('b', `${Math.round(l.position ?? (l.on ? 100 : 0))}%`),
+            l.moving === 1 ? ` · ${tr('Opening the curtain')}` : l.moving === -1 ? ` · ${tr('Closing the curtain')}` : '');
+        } else sub.replaceChildren(roomName.get(cfg.room), ' · ', h('b', l.on ? 'On' : 'Off'));
+        if (cfg.type === 'vacuum') big.set(Number.isFinite(l.battery) ? Math.round(l.battery) : '—', !Number.isFinite(l.battery));
+        else if (cfg.type === 'curtain') big.set(Math.round(l.position ?? (l.on ? 100 : 0)), (l.position ?? (l.on ? 100 : 0)) === 0);
+        else big.set(caps.includes('brightness') ? Math.round(l.brightness * 100) : l.on ? 100 : 0, !l.on);
         sliders.brightness?.set(Math.round(l.brightness * 100));
+        sliders.position?.set(Math.round(l.position ?? (l.on ? 100 : 0)));
         sliders.temp?.set(l.temp);
         if (kelvinLabel) kelvinLabel.textContent = l.color ? '—' : `${l.temp} K`;
         swatches.forEach((el, i) => el.classList.toggle('selected', l.color?.toLowerCase() === SWATCHES[i]));

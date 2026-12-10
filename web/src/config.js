@@ -10,7 +10,8 @@ import demoPlan from '../public/plans/demo.json' with { type: 'json' };
 // know about the apartment comes from this one document, so swapping the file swaps the home.
 
 const LIGHT_TYPES = ['ceiling', 'pendant', 'spots', 'floor', 'table', 'strip',
-  'switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
+  'switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan',
+  'vacuum', 'curtain'];
 // house3d: wall plates (a smart or plain wall switch, a smart plug / outlet) and "dumb" devices
 // (no smart chip of their own: a ceiling fan, a TV, a plain lamp...). A dumb device names the
 // plate (or smart plug) that powers it in "poweredBy"; it shows that plate's on/off state, and
@@ -23,7 +24,14 @@ export const hasFixedColour = (l) => LED_TYPES.includes(l.type) && !(l.type === 
   && !(l.capabilities || []).some((c) => c === 'color' || c === 'temp');
 export const ledState = (l) => (typeof l.led === 'string' && /^#[0-9a-f]{6}$/i.test(l.led)
   ? { color: l.led } : { temp: Number.isFinite(l.led) ? Math.min(6500, Math.max(2200, l.led)) : 3000, color: null });
-export const DEVICE_TYPES = ['ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
+export const DEVICE_TYPES = ['ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan',
+  'vacuum', 'curtain'];
+// house3d: smart devices that are simulated (and controllable) even before they are linked, unlike
+// a dumb fan or TV that only follows a plate. They are still not lamps: All on/off and scenes leave
+// them alone, and they stay out of the "lights on" count.
+const SMART_DEVICE_TYPES = ['vacuum', 'curtain'];
+export const VACUUM_MODES = ['docked', 'cleaning', 'returning', 'paused', 'error', 'idle'];
+export const CURTAIN_MODES = ['center', 'left', 'right'];
 const PLATE_Y = { switch: 1.2, outlet: 0.3 };
 
 // house3d: furniture tops (metres, matching three/furniture.js) that small devices stand on.
@@ -349,7 +357,8 @@ export function normalize(raw) {
   function house3dKind(l) {
     const plate = PLATE_TYPES.includes(l.type);
     const linked = Boolean(l.link?.id || l.tuya?.deviceId);
-    const out = { plate, dumb: !plate && !linked && (Boolean(l.poweredBy) || DEVICE_TYPES.includes(l.type)),
+    const out = { plate, dumb: !plate && !linked && !SMART_DEVICE_TYPES.includes(l.type)
+        && (Boolean(l.poweredBy) || DEVICE_TYPES.includes(l.type)),
       device: DEVICE_TYPES.includes(l.type), poweredBy: l.poweredBy || null };
     if (plate) {
       out.capabilities = [];
@@ -362,6 +371,25 @@ export function normalize(raw) {
     if (l.type === 'washer') out.color = l.color || '#9cc8ff';   // running: a cool-lit drum
     if (l.type === 'dryer') out.color = l.color || '#ffb27a';    // running: a warm one
     if (l.type === 'bike') out.color = l.color || '#5dff9a';     // charging: the battery's LEDs
+    if (l.type === 'vacuum') {
+      // house3d: a robot vacuum lives on the floor; "dock" is where its charging dock stands
+      // (absolute [x, z]) and is optional: without it the dock sits under the robot.
+      out.dock = isPoint(l.dock) ? [l.dock[0], l.dock[1]] : null;
+      out.color = l.color || '#6fe3c8';
+    }
+    if (l.type === 'curtain') {
+      // house3d: motorised curtains hang on a wall like a plate, so they sit on their room's
+      // nearest wall and face into the room. `mode` splits the panels: two from the middle, or
+      // one that gathers to the right (left → right) or to the left (right → left).
+      const at = snapToWall(l.pos, roomParts.filter((r) => r.id === l.room), openings);
+      if (at) { out.pos = at.pos; out.rot = at.rot; }
+      const H = levels.find((x) => x.id === roomLevel.get(l.room))?.wallHeight ?? wallHeight;
+      out.y = l.y ?? Math.round((H - 0.2) * 1000) / 1000;
+      out.length = Math.min(6, Math.max(0.6, Number(l.length) || 1.6));
+      out.height = Math.min(3, Math.max(0.5, Number(l.height) || 1.7));
+      out.mode = CURTAIN_MODES.includes(l.mode) ? l.mode : 'center';
+      out.color = l.color || '#f2d3a0';
+    }
     // Standing on furniture: sit on its top (unless the plan says "ySnap": false).
     if (RESTING[l.type] && l.ySnap !== false) {
       const s = surfaceUnder(l.pos, raw.furniture || [], l.level);

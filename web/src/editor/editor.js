@@ -36,6 +36,7 @@ const TYPE_LABEL = {
   strip: 'Light strip', switch: 'Wall switch', outlet: 'Outlet', ceilingFan: 'Ceiling fan', fan: 'Fan',
   tv: 'TV', soundbar: 'Soundbar', speaker: 'Speaker', appliance: 'Appliance', washer: 'Washer', dryer: 'Dryer',
   fridge: 'Fridge', presence: 'Presence sensor', bike: 'Bike', floorFan: 'Floor fan', thermostat: 'Thermostat',
+  vacuum: 'Robot vacuum', curtain: 'Curtain',
   sofa: 'Sofa', armchair: 'Armchair', coffeeTable: 'Coffee table', tvStand: 'TV stand', sideboard: 'Sideboard',
   diningSet: 'Dining set', island: 'Kitchen island', kitchen: 'Kitchen counter', bed: 'Bed', nightstand: 'Nightstand',
   dresser: 'Dresser', plant: 'Plant', vanity: 'Vanity', bathtub: 'Bathtub', toilet: 'Toilet', desk: 'Desk',
@@ -82,12 +83,13 @@ const closeEditor = () => {
   location.href = u.toString();
 };
 // house3d: plan symbols for wall plates and devices (lucide icons drawn into the SVG plan).
-const GLYPH_TYPES = ['switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
-const FACING_TYPES = ['speaker', 'tv', 'fan', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
+const GLYPH_TYPES = ['switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan', 'vacuum'];
+const FACING_TYPES = ['speaker', 'tv', 'fan', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan', 'curtain'];
 // footprint [width, depth] of devices drawn as boxes on the plan (matches three/lights.js)
 const BOX_TYPES = {
   fridge: () => [0.7, 0.68], washer: () => [0.6, 0.6], dryer: () => [0.6, 0.6], bike: () => [0.62, 1.86], floorFan: () => [0.38, 0.22],
   tv: (l) => [(l.length ?? 1.25) + 0.03, 0.1], appliance: (l) => [l.length ?? 0.4, l.length ?? 0.4], speaker: () => [0.22, 0.2],
+  curtain: (l) => [l.length ?? 1.6, 0.16],
 }; // drawn with an arrow on the side they face (the soundbar too)
 function planGlyph(name, x, y, size, counterRot = 0) {
   // The icon's shapes are copied into a plain <g> (scaled from lucide's 24-unit box, centred on
@@ -1740,6 +1742,25 @@ export async function bootEditor(root, options = {}) {
     ac.pos = wall === 'north' ? [cx, rz] : wall === 'south' ? [cx, fix(rz + rd)] : wall === 'west' ? [rx, cz] : [fix(rx + rw), cz];
   }
 
+  // Puts a curtain on the nearest wall of the room under (or nearest to) the pointer, facing into
+  // the room, and slides it along that wall. The 3D model does the same in normalize().
+  function snapCurtain(item, [x, z]) {
+    const room = roomAt([x, z]) || doc.rooms.find((r) => r.id === item.room);
+    if (!room) return;
+    const [rx, rz, rw, rd] = room.rect;
+    const wall = [
+      ['north', Math.abs(z - rz)], ['south', Math.abs(z - (rz + rd))],
+      ['west', Math.abs(x - rx)], ['east', Math.abs(x - (rx + rw))],
+    ].sort((p, q) => p[1] - q[1])[0][0];
+    item.room = room.id;
+    item.rot = { north: 0, south: 180, west: 90, east: -90 }[wall];
+    const along = wall === 'north' || wall === 'south'
+      ? clamp(round(x), rx + 0.4, rx + rw - 0.4) : clamp(round(z), rz + 0.4, rz + rd - 0.4);
+    item.pos = wall === 'north' ? [fix(along), fix(rz)]
+      : wall === 'south' ? [fix(along), fix(rz + rd)]
+        : wall === 'west' ? [fix(rx), fix(along)] : [fix(rx + rw), fix(along)];
+  }
+
   // Every room edge on this floor: a wall running along `axis` at `c`, from `a` to `b`.
   function walls() {
     const out = [];
@@ -2069,7 +2090,8 @@ export async function bootEditor(root, options = {}) {
     } else {
       const item = doc[KEYS[drag.kind]][drag.index];
       item.pos = [fix(drag.pos[0] + dx), fix(drag.pos[1] + dz)];
-      if (drag.kind === 'light') {
+      if (drag.kind === 'light' && item.type === 'curtain') snapCurtain(item, item.pos);
+      else if (drag.kind === 'light') {
         const room = roomAt(item.pos);
         if (room) item.room = room.id;
       }
@@ -2166,6 +2188,43 @@ export async function bootEditor(root, options = {}) {
   const linkHooks = { snapshot: () => snapshot(), changed: (note) => { touch(); if (note) toast(note); } };
 
   // house3d: "ask before turning off" for any linked device; a TV / soundbar asks both ways by default.
+  // house3d: a robot vacuum's optional dock: absolute plan coordinates. Empty means "under the
+  // robot", which is what older plans get too.
+  function vacuumSection(item) {
+    const dockField = (i, label) => bind(label, number(0.1), {
+      get: () => (Array.isArray(item.dock) ? item.dock[i] : ''),
+      set: (v) => {
+        const d = Array.isArray(item.dock) ? [...item.dock] : [item.pos[0], item.pos[1]];
+        d[i] = v === '' || v == null ? item.pos[i] : v;
+        if (Math.abs(d[0] - item.pos[0]) < 1e-6 && Math.abs(d[1] - item.pos[1]) < 1e-6) delete item.dock;
+        else item.dock = d;
+      },
+      parse: optNum,
+    });
+    return section('Robot vacuum',
+      h('p.note', 'The dock is optional: leave both fields empty and it sits under the robot. It is where the robot parks when docked, in plan metres.'),
+      row(dockField(0, 'Dock X'), dockField(1, 'Dock Z')));
+  }
+
+  // house3d: motorised curtains. The mode decides how many panels there are and which way they
+  // gather; the rod length and the drop below it are in metres.
+  function curtainSection(item) {
+    return section('Motorised curtain',
+      bind('How it opens', choice([
+        ['center', 'Two panels, opening from the middle'],
+        ['left', 'One panel, opening from left to right'],
+        ['right', 'One panel, opening from right to left'],
+      ]), {
+        get: () => item.mode || 'center',
+        set: (v) => { item.mode = v; },
+        event: 'change',
+      }),
+      row(
+        bind('Rod length, m', number(0.1), { ...prop(item, 'length', 1.6), parse: parseNum }),
+        bind('Fabric drop, m', number(0.1), { ...prop(item, 'height', 1.7), parse: parseNum })),
+      h('p.note', 'It hangs on the nearest wall of its room and faces into it, like a wall plate. X/Z set where along the wall it sits; Height sets the rod, the drop hangs below it.'));
+  }
+
   // house3d: a presence sensor's entities. Point it (Rotation / right-drag) the way it looks:
   // the figure stands at the measured distance in that direction.
   function presenceSection(item) {
@@ -2405,7 +2464,11 @@ export async function bootEditor(root, options = {}) {
       nodes.push(section('Light',
         bind('Name', text(), prop(item, 'name', '')),
         row(bind('Room', choice(doc.rooms.map((r) => [r.id, r.name || r.id])), { ...prop(item, 'room'), event: 'change' }),
-          bind('Fixture', choice(LIGHT_KINDS.map((t) => [t, typeLabel(t)])), { ...prop(item, 'type'), event: 'change' }))),
+          bind('Fixture', choice(LIGHT_KINDS.map((t) => [t, typeLabel(t)])), {
+            get: () => item.type,
+            set: (v) => { item.type = v; if (v === 'curtain') snapCurtain(item, item.pos); },
+            event: 'change',
+          }))),
       section('Position, m',
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
         ...(() => {
@@ -2422,6 +2485,8 @@ export async function bootEditor(root, options = {}) {
         row(bind('Height (auto if empty)', number(), { ...optional(item, 'y'), parse: optNum }),
           bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum })),
         item.type === 'strip' ? bind('Strip length, m', number(0.1), { ...prop(item, 'length', 1), parse: parseNum }) : null),
+      item.type === 'vacuum' ? vacuumSection(item) : null,
+      item.type === 'curtain' ? curtainSection(item) : null,
       item.type === 'presence' ? presenceSection(item) : null,
       item.type === 'ceilingFan' ? section('Ceiling fan',
         bind('Has a light', h('input', { type: 'checkbox' }), {
@@ -2466,14 +2531,14 @@ export async function bootEditor(root, options = {}) {
         h('p.note', ['switch', 'outlet'].includes(item.type)
           ? 'A wall plate. Link it to its Home Assistant switch below to switch it from the dashboard; unlinked, it is a plain switch that only shows which devices it powers. It snaps to the nearest wall of its room.'
           : 'Optional. A device with no smart chip of its own (a plain lamp, a fan, a washer, a fridge) can sit behind a smart plug or a switch either way: link it straight to the plug under “Real device” (its tile and a tap switch the plug), or add an Outlet / Switch item and pick it here (a tap then highlights it). With neither, it is only drawn.')),
-      ['switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'].includes(item.type) ? null : section('What it can do',
+      ['switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan', 'vacuum', 'curtain'].includes(item.type) ? null : section('What it can do',
         h('div.checks',
           bind('Dimming', h('input', { type: 'checkbox' }), { ...cap('brightness'), event: 'change' }),
           bind('White temperature', h('input', { type: 'checkbox' }), { ...cap('temp'), event: 'change' }),
           bind('Colour', h('input', { type: 'checkbox' }), { ...cap('color'), event: 'change' })),
         h('p.note', 'Leave all three off for a lamp on a plain smart plug: it is then a simple on/off switch.')),
       copySection('light', sel.index),
-      links.deviceSection(item, 'light', linkHooks),
+      links.deviceSection(item, item.type === 'vacuum' ? 'vacuum' : item.type === 'curtain' ? 'curtain' : 'light', linkHooks),
       remoteSection(item),
       followSection(item),
       confirmSection(item));

@@ -20,7 +20,16 @@ Every item is centred on `pos` (`[x, z]` metres, x east, z south) and faces +z b
 | `hidden: true` | room | Kept out of the room filter (closets…). |
 | `showHuman: false` | room | Presence sensors in this room draw no figure. |
 | `north` | plan | True north, degrees clockwise from the plan's up. Sunlight follows HA's `sun.sun` (`?sun=az,el` to try a position). |
-| `type` | light | Besides lamps (`ceiling`, `pendant`, `spots`, `floor`, `table`, `strip`): wall plates `switch`, `outlet`; devices `ceilingFan`, `fan`, `floorFan`, `tv`, `soundbar`, `speaker`, `appliance`, `washer`, `dryer`, `fridge`, `bike`, `presence`. |
+| `type` | light | Besides lamps (`ceiling`, `pendant`, `spots`, `floor`, `table`, `strip`): wall plates `switch`, `outlet`; devices `ceilingFan`, `fan`, `floorFan`, `tv`, `soundbar`, `speaker`, `appliance`, `washer`, `dryer`, `fridge`, `bike`, `presence`, `vacuum`, `curtain`. |
+| `dock: [x, z]` | vacuum | Where the charging dock stands, in plan metres. Optional: without it the dock sits under the robot. The robot parks here when its Home Assistant `vacuum.*` entity reports `docked`. |
+| `mode` | curtain | How the panels open: `center` (default; two panels part from the middle), `left` (one panel gathers to the right, opening from left to right) or `right` (one panel gathers to the left, opening from right to left). |
+| `length`, `height` | curtain | The rod's width and the fabric drop below it, in metres (default 1.6 and 1.7). The curtain snaps to its room's nearest wall and faces into the room. |
+
+A `vacuum` links to a Home Assistant `vacuum.*` entity (its state drives the mode and battery; start,
+pause, dock and stop call `vacuum.start`, `vacuum.pause`, `vacuum.return_to_base` and `vacuum.stop`).
+A `curtain` links to a `cover.*` entity: its position (0 closed … 100 open) drives the panels, and
+open/close and the position slider call `cover.open_cover`, `cover.close_cover` and
+`cover.set_cover_position`.
 | `poweredBy: "<item id>"` | device | A dumb device follows that plate's (or smart plug's) on/off; tapping it highlights the plate. |
 | `led` | lamp | What a lamp that can't change colour looks like in 3D: Kelvin (default 3000) or `"#rrggbb"`. |
 | `hasLight`, `lightString`, `fanString` | ceilingFan | Light kit or not; pull-string states (`"off"`): only what is pulled on runs. |
