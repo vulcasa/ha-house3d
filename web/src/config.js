@@ -361,7 +361,8 @@ export function normalize(raw) {
     // delete the part from its own floor without a word.
     need(!r.partOf || main.level === r.level, t('Room "{id}" is part of "{main}", which is on another floor', { id: r.id, main: r.partOf }));
     roomParts.push({ id: main.id, part: r.id, name: main.name, x: r.x, z: r.z, w: r.w, d: r.d,
-      floor: r.partOf ? main.floor : r.floor, level: main.level, active: main.active, raise: r.raise });
+      // house3d B1: a part keeps its own flooring; a raised stone bay must not render the main room's oak.
+      floor: r.floor, level: main.level, active: main.active, raise: r.raise });
   }
   const rooms = [...mains.values()].map((m) => {
     const ps = roomParts.filter((p) => p.id === m.id);

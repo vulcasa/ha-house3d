@@ -315,6 +315,12 @@ class House3DPanel extends HTMLElement {
   #close() {
     const overlay = this.#overlay;
     if (!overlay) return;
+    // house3d: the editor saves the plan into Home Assistant; the viewer behind it was built from
+    // the plan as it was when the page loaded and would keep showing the old rooms and devices
+    // until a page refresh. Closing the editor asks main.js to re-read the stored plan and rebuild
+    // the level (it compares that plan with the one on screen, so closing without a save — and an
+    // editor's unsaved changes — rebuild nothing).
+    const wasEditor = overlay.dataset.mode === 'editor';
     // Clear the fields first, so the teardown cannot re-enter this close or run twice.
     this.#overlay = null;
     const dispose = this.#dispose;
@@ -323,6 +329,8 @@ class House3DPanel extends HTMLElement {
     overlay.remove();
     document.documentElement.classList.remove('mode-editor', 'mode-scan');
     window.__house?.world?.setRunning(true);
+    // Only while this card is still on the page: leaving the dashboard closes the overlay too.
+    if (wasEditor && this.isConnected) void window.__house?.reloadPlan?.();
   }
 }
 
