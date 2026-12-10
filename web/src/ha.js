@@ -52,6 +52,40 @@ function fanTable(fanModes = []) {
   return out;
 }
 
+// house3d: the status light of a robot vacuum, per state (the store uses the same colours when it
+// updates a tile or starts a simulated cleaning run).
+export const VACUUM_COLOURS = {
+  cleaning: '#6fe3c8', returning: '#ffb347', docked: '#5dff9a', paused: '#ffd166', error: '#ff5a4f', idle: '#8492a6',
+};
+const VACUUM_STATES = ['docked', 'cleaning', 'returning', 'paused', 'error', 'idle'];
+
+/** HA vacuum state -> { on, mode, battery, color }. `mode` is the raw vacuum state (docked, cleaning…). */
+export function vacuumReading(s) {
+  if (offline(s)) return null;
+  const a = s.attributes || {};
+  const mode = VACUUM_STATES.includes(s.state) ? s.state : 'idle';
+  const battery = Number.isFinite(a.battery_level) ? a.battery_level
+    : Number.isFinite(a.battery) ? a.battery : null;
+  return { on: mode === 'cleaning' || mode === 'returning', mode, battery, color: VACUUM_COLOURS[mode] };
+}
+
+/** HA cover state -> { on, position (0 closed … 100 open), moving, color }. */
+export function coverReading(s) {
+  if (offline(s)) return null;
+  const a = s.attributes || {};
+  const opening = s.state === 'opening';
+  const closing = s.state === 'closing';
+  const raw = Number.isFinite(a.current_position) ? a.current_position
+    : Number.isFinite(a.position) ? a.position : null;
+  const position = raw != null ? clamp(raw, 0, 100) : s.state === 'open' ? 100 : 0;
+  return {
+    on: position > 0 || opening,
+    position: Math.round(position),
+    moving: opening ? 1 : closing ? -1 : 0,
+    color: '#f2d3a0',
+  };
+}
+
 /** HA state object -> House Control light patch ({ on, brightness, temp, color }). */
 export function lightReading(s) {
   if (offline(s)) return null;
@@ -170,6 +204,23 @@ export function callsFor(entity, patch, current, stateObj, states = null) {
     if (typeof patch.on !== 'boolean') return [];
     return [call(patch.on ? 'turn_on' : 'turn_off')];
   }
+  // house3d: a robot vacuum's `mode` is the action asked for. Starting sets "cleaning"; pausing a
+  // run is not "off", so the panel and a tap use these names rather than a plain boolean.
+  if (domain === 'vacuum') {
+    const byMode = { cleaning: 'start', paused: 'pause', docked: 'return_to_base', idle: 'stop' };
+    const service = byMode[patch.mode];
+    if (service) return [call(service)];
+    if (patch.on === true) return [call('start')];
+    if (patch.on === false) return [call('pause')];
+    return [];
+  }
+  // house3d: a curtain's position is the real control; open/close are the two ends of it.
+  if (domain === 'cover') {
+    if (Number.isFinite(patch.position)) return [call('set_cover_position', { position: Math.round(clamp(patch.position, 0, 100)) })];
+    if (patch.on === true) return [call('open_cover')];
+    if (patch.on === false) return [call('close_cover')];
+    return [];
+  }
   if (domain === 'light') {
     if (patch.on === false) return [call('turn_off')];
     const data = {};
@@ -232,6 +283,12 @@ function keysForCall(domain, service, data, patch) {
     else if (service === 'set_preset_mode') add('sleep', 'eco');
   } else if (['switch', 'fan', 'input_boolean', 'media_player'].includes(domain)) {
     add('on');
+  } else if (domain === 'vacuum') {
+    add('on', 'mode', 'color');
+  } else if (domain === 'cover') {
+    add('on', 'position', 'color');
+    // open_cover / close_cover move the position too, even though the call carries no number
+    if ('on' in patch && !keys.includes('position')) keys.push('position');
   }
   return keys;
 }
@@ -243,7 +300,10 @@ const devices = new Map(); // plan device id -> { kind, entity, sensor }
 export function bindPlan(config) {
   devices.clear();
   const ha = (l) => (l?.service === LINK && l.id ? l.id : null);
-  for (const l of config.lights) if (ha(l.link)) devices.set(l.id, { kind: 'light', entity: l.link.id });
+  for (const l of config.lights) if (ha(l.link)) {
+    const kind = l.type === 'vacuum' ? 'vacuum' : l.type === 'curtain' ? 'cover' : 'light';
+    devices.set(l.id, { kind, entity: l.link.id });
+  }
   for (const a of config.acs) {
     if (ha(a.link) || ha(a.sensor)) devices.set(a.id, { kind: 'ac', entity: ha(a.link), sensor: ha(a.sensor) });
   }
@@ -308,6 +368,12 @@ export function watch(apply, { interval = 250 } = {}) {
       seen.set(id, { s, t });
       if (dev.kind === 'light') {
         const r = lightReading(s);
+        if (r) { update.lights[id] = r; any = true; }
+      } else if (dev.kind === 'vacuum') {
+        const r = vacuumReading(s);
+        if (r) { update.lights[id] = r; any = true; }
+      } else if (dev.kind === 'cover') {
+        const r = coverReading(s);
         if (r) { update.lights[id] = r; any = true; }
       } else {
         const r = s ? acReading(s) : null;
@@ -402,6 +468,10 @@ export function listDevices() {
       const unit = climateUnit(eid, s);
       out.push({ ...d, kind: 'ac', min: Math.round(climateValue(a.min_temp, unit)), max: Math.round(climateValue(a.max_temp, unit)),
         detail: `climate · ${(a.hvac_modes || []).join(', ')}` });
+    } else if (domain === 'vacuum') {
+      out.push({ ...d, kind: 'vacuum', detail: `vacuum · ${s.state}` });
+    } else if (domain === 'cover') {
+      out.push({ ...d, kind: 'curtain', detail: `cover · ${a.device_class || s.state}` });
     } else if (domain === 'sensor' && (a.device_class === 'temperature' || ['°C', '°F'].includes(a.unit_of_measurement))) {
       out.push({ ...d, kind: 'sensor', detail: 'temperature sensor' });
     }

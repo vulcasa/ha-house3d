@@ -1,5 +1,5 @@
 import { post, call, canCommand } from './bridge.js';
-import { hasFixedColour, ledState } from './config.js';
+import { hasFixedColour, ledState, VACUUM_MODES } from './config.js';
 
 const STORAGE_KEY = 'house-control:state:v1';
 
@@ -9,8 +9,18 @@ export const AC_SWINGS = ['swing', 'l1', 'l2', 'l3', 'l4', 'l5', 'off'];
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+// house3d: the same status colours as ha.js#vacuumReading; the tile and 3D LED follow the mode.
+const VACUUM_COLOURS = {
+  cleaning: '#6fe3c8', returning: '#ffb347', docked: '#5dff9a', paused: '#ffd166', error: '#ff5a4f', idle: '#8492a6',
+};
+
 function defaultLight(cfg) {
-  return { on: false, brightness: 0.8, temp: 3000, color: cfg.color || null };
+  const base = { on: false, brightness: 0.8, temp: 3000, color: cfg.color || null };
+  // house3d: a robot vacuum has a mode and a battery; a curtain has a position and a direction.
+  // They still live in `state.lights` (they are plan light entries) but are not lamps: see config.js.
+  if (cfg.type === 'vacuum') Object.assign(base, { on: false, mode: 'docked', battery: null, color: VACUUM_COLOURS.docked });
+  if (cfg.type === 'curtain') Object.assign(base, { on: false, position: 0, moving: 0 });
+  return base;
 }
 
 // house3d: plain lamps (not plates, not dumb devices) are what "all lights" and scenes' "*" mean.
@@ -177,10 +187,30 @@ export function createStore(config) {
   // reports is trusted regardless: a bulb that gained colour, or a thermostat at 32 °C, must not be
   // hidden or clamped back to what the plan said when it was linked.
   function sanitizeLight(id, patch, { remote = false } = {}) {
-    const caps = lightCfg.get(id).capabilities;
+    const cfg = lightCfg.get(id);
+    const caps = cfg.capabilities;
     const allowed = (cap) => remote || caps.includes(cap);
     const out = {};
     if ('on' in patch) out.on = Boolean(patch.on);
+    // house3d: a vacuum's mode is its whole state (docked / cleaning / returning / paused / error /
+    // idle); turning it on starts a run, turning it off pauses one, unless a mode was named.
+    if (cfg.type === 'vacuum') {
+      const mode = VACUUM_MODES.includes(patch.mode) ? patch.mode
+        : 'on' in patch ? (patch.on ? 'cleaning' : 'paused') : null;
+      if (mode) Object.assign(out, { mode, on: mode === 'cleaning' || mode === 'returning', color: VACUUM_COLOURS[mode] });
+      if (remote && Number.isFinite(patch.battery)) out.battery = clamp(Math.round(patch.battery), 0, 100);
+    }
+    // house3d: a curtain is positioned 0 (closed) … 100 (open); on/off mean the two ends.
+    if (cfg.type === 'curtain') {
+      if (Number.isFinite(patch.position)) {
+        const position = clamp(Math.round(patch.position), 0, 100);
+        Object.assign(out, { position, on: position > 0 });
+      } else if ('on' in patch) {
+        const position = patch.on ? 100 : 0;
+        Object.assign(out, { position, on: Boolean(patch.on) });
+      }
+      if (remote && Number.isFinite(patch.moving)) out.moving = Math.sign(patch.moving);
+    }
     if ('brightness' in patch && allowed('brightness')) out.brightness = clamp(patch.brightness, 0.05, 1);
     if ('temp' in patch && allowed('temp')) { out.temp = clamp(patch.temp, 2200, 6500); out.color = null; }
     if ('color' in patch && allowed('color')) out.color = patch.color;
@@ -189,6 +219,7 @@ export function createStore(config) {
 
   function writeLight(id, patch, { remote = false } = {}) {
     const cur = state.lights[id];
+    const cfg = lightCfg.get(id);
     if (!cur) return false;
     const clean = sanitizeLight(id, patch, { remote });
     // Only what actually changed is worth sending to the device.
@@ -199,7 +230,14 @@ export function createStore(config) {
     if (!Object.keys(diff).length) return false;
     const before = Object.fromEntries(Object.keys(diff).map((k) => [k, cur[k]]));
     Object.assign(cur, clean);
-    if (!remote) { hold(id, diff); dispatch('light', id, diff, before); }
+    if (!remote) {
+      hold(id, diff);
+      // house3d: a curtain's on/off means cover.open_cover / close_cover, the real "open" service;
+      // the 0 / 100 position is only the optimistic state. A position drag sends set_cover_position.
+      const send = { ...diff };
+      if (cfg.type === 'curtain' && 'on' in patch && !('position' in patch)) delete send.position;
+      dispatch('light', id, send, before);
+    }
     return true;
   }
 
@@ -269,7 +307,23 @@ export function createStore(config) {
       }
       if (writeLight(id, patch)) { state.scene = null; emit({ type: 'light', id }); }
     },
-    toggleLight(id) { store.setLight(id, { on: !state.lights[id].on }); },
+    toggleLight(id) {
+      const cfg = lightCfg.get(id);
+      const s = state.lights[id];
+      // house3d: a vacuum tap starts/pauses/docks according to what it is doing; a curtain tap
+      // opens a closed one and closes an open one.
+      if (cfg?.type === 'vacuum') {
+        const mode = s.mode === 'cleaning' || s.mode === 'returning' ? 'paused' : 'cleaning';
+        store.setLight(id, { mode });
+        return;
+      }
+      if (cfg?.type === 'curtain') {
+        const open = (s.position ?? (s.on ? 100 : 0)) > 0;
+        store.setLight(id, { on: !open });
+        return;
+      }
+      store.setLight(id, { on: !s.on });
+    },
 
     setAllLights(on) {
       let any = false;

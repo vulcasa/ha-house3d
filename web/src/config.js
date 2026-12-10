@@ -10,7 +10,8 @@ import demoPlan from '../public/plans/demo.json' with { type: 'json' };
 // know about the apartment comes from this one document, so swapping the file swaps the home.
 
 const LIGHT_TYPES = ['ceiling', 'pendant', 'spots', 'floor', 'table', 'strip',
-  'switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
+  'switch', 'outlet', 'ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan',
+  'vacuum', 'curtain'];
 // house3d: wall plates (a smart or plain wall switch, a smart plug / outlet) and "dumb" devices
 // (no smart chip of their own: a ceiling fan, a TV, a plain lamp...). A dumb device names the
 // plate (or smart plug) that powers it in "poweredBy"; it shows that plate's on/off state, and
@@ -23,7 +24,14 @@ export const hasFixedColour = (l) => LED_TYPES.includes(l.type) && !(l.type === 
   && !(l.capabilities || []).some((c) => c === 'color' || c === 'temp');
 export const ledState = (l) => (typeof l.led === 'string' && /^#[0-9a-f]{6}$/i.test(l.led)
   ? { color: l.led } : { temp: Number.isFinite(l.led) ? Math.min(6500, Math.max(2200, l.led)) : 3000, color: null });
-export const DEVICE_TYPES = ['ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
+export const DEVICE_TYPES = ['ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan',
+  'vacuum', 'curtain'];
+// house3d: smart devices that are simulated (and controllable) even before they are linked, unlike
+// a dumb fan or TV that only follows a plate. They are still not lamps: All on/off and scenes leave
+// them alone, and they stay out of the "lights on" count.
+const SMART_DEVICE_TYPES = ['vacuum', 'curtain'];
+export const VACUUM_MODES = ['docked', 'cleaning', 'returning', 'paused', 'error', 'idle'];
+export const CURTAIN_MODES = ['center', 'left', 'right'];
 // house3d: fixtures that stand on the floor, so a room's raised floor lifts the whole model.
 const FLOOR_FIXTURES = new Set(['floor', 'floorFan', 'fan', 'appliance', 'washer', 'dryer', 'fridge', 'bike']);
 // house3d: stacked laundry. A washer or dryer may stand on the other one: its "stackedOn" names the
@@ -455,7 +463,8 @@ export function normalize(raw) {
   function house3dKind(l, level) {
     const plate = PLATE_TYPES.includes(l.type);
     const linked = Boolean(l.link?.id || l.tuya?.deviceId);
-    const out = { plate, dumb: !plate && !linked && (Boolean(l.poweredBy) || DEVICE_TYPES.includes(l.type)),
+    const out = { plate, dumb: !plate && !linked && !SMART_DEVICE_TYPES.includes(l.type)
+        && (Boolean(l.poweredBy) || DEVICE_TYPES.includes(l.type)),
       device: DEVICE_TYPES.includes(l.type), poweredBy: l.poweredBy || null };
     const raise = raiseAt(l.pos, level);
     if (plate) {
