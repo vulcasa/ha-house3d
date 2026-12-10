@@ -1,5 +1,8 @@
 import { loadPlanOutcome, getHass, PLAN_FORMAT } from './ha.js';
 import { tr, t } from './i18n.js';
+// house3d B3/B9: the furniture depth catalogue and the kitchen parameters live with the 3D builders,
+// so normalize(), the plan surfaces and the inspector all use the same defaults and ranges.
+import { FURNITURE_DEPTH, KITCHEN_SPEC, COOKTOPS, SINKS, kitchenOf, depthOf } from './three/furniture.js';
 // house3d (HACS): the demo plan travels inside the JavaScript bundle. A HACS frontend install
 // downloads only house3d.js, so there is no plans/demo.json next to it; the first launch must
 // not depend on a fetch that would 404. The normal build imports the same file, so all builds
@@ -44,10 +47,11 @@ const PLATE_Y = { switch: 1.2, outlet: 0.3 };
 // house3d: furniture tops (metres, matching three/furniture.js) that small devices stand on.
 const SURFACE_TOP = {
   coffeeTable: 0.4, tv: 0.46, tvStand: 0.46, nightstand: 0.5, sideboard: 0.76, desk: 0.76, diningSet: 0.76,
-  dresser: 0.84, vanity: 0.86, kitchen: 0.9, island: 0.93, fridge: 1.92,
+  dresser: 0.84, vanity: 0.86, kitchen: (f) => kitchenOf(f).counterHeight, island: 0.93, fridge: 1.92,
   bookshelf: (f) => f.height ?? 1.8, wardrobe: (f) => f.height ?? 2.1,
 };
-const SURFACE_SIZE = { coffeeTable: 0.58, tv: 0.4, tvStand: 0.4, nightstand: 0.4, sideboard: 0.42, desk: 0.65, diningSet: 1.0,
+// B3/B9: the default top sizes; a piece with a `depth` uses that instead (the builder draws to it).
+const SURFACE_SIZE = { coffeeTable: 0.58, tv: 0.4, tvStand: 0.4, nightstand: 0.4, sideboard: 0.42, desk: 0.65, diningSet: 0.95,
   dresser: 0.45, vanity: 0.5, kitchen: 0.62, island: 0.86, fridge: 0.68, bookshelf: 0.32, wardrobe: 0.6 };
 const SURFACE_W = { nightstand: 0.46, fridge: 0.7, coffeeTable: 1.1, tv: 1.7, tvStand: 1.5, sideboard: 1.6, desk: 1.4,
   diningSet: 1.8, dresser: 1.3, vanity: 1, kitchen: 3, island: 2, bookshelf: 1, wardrobe: 1.6 };
@@ -63,7 +67,7 @@ export function surfaceUnder([px, pz], furniture = [], level = null, raiseOf = n
   for (const f of furniture) {
     if (!(f.type in SURFACE_TOP) || !Array.isArray(f.pos) || (level && f.level && f.level !== level)) continue;
     const w = (f.width ?? SURFACE_W[f.type]) + 0.04;
-    const d = SURFACE_SIZE[f.type] + 0.04;
+    const d = (depthOf(f) ?? SURFACE_SIZE[f.type]) + 0.04;
     const t = ((f.rot || 0) * Math.PI) / 180;
     const dx = px - f.pos[0];
     const dz = pz - f.pos[1];
@@ -210,11 +214,22 @@ const WARNING_TEXT = {
   underlayIgnored: 'The floor-plan image could not be used (not an image data URL, over 1.5 MB, or missing its size), so it is left out.',
   stackMissing: '"{name}" is stacked on "{on}", which is not a washer or dryer in its room; standing it on the floor.',
   stackCycle: '"{name}" is stacked in a loop; standing it on the floor.',
+  furnitureDepthInvalid: 'Furniture "{name}" has an invalid depth ({value} m); using {used} m.',
+  kitchenFieldInvalid: 'Kitchen "{name}": {field} ({value}) is out of range; using {used}.',
+  kitchenUppersInvalid: 'Kitchen "{name}": "uppers" must be true or false; showing the wall cabinets.',
+  kitchenCooktopInvalid: 'Kitchen "{name}" has an unknown cooktop "{value}"; using an induction hob.',
+  kitchenSinkInvalid: 'Kitchen "{name}" has an unknown sink "{value}"; using a single basin.',
+  kitchenBacksplashInvalid: 'Kitchen "{name}": "backsplash" must be true or false; leaving it off.',
 };
 export function warningText(warning) {
   const key = WARNING_TEXT[warning?.code];
   return key ? t(key, warning) : '';
 }
+
+// The inspector's labels for the numeric kitchen fields, so a warning names the field like the form.
+const KITCHEN_FIELD_LABEL = {
+  counterHeight: 'Counter height', counterThickness: 'Counter thickness', counterOverhang: 'Counter overhang',
+};
 
 /** A copy of the demo plan that came with the bundle. The editor edits the plan it loads, so
  *  never hand out the imported module object itself. */
@@ -523,6 +538,59 @@ export function normalize(raw) {
     // that floor and is left alone.
     const raise = Array.isArray(f.pos) ? raiseAt(f.pos, level) : 0;
     if (raise > 0 && f.type !== 'stairs' && f.y == null) item.y = raise;
+    // house3d B3: a depth-aware piece gets its depth materialised, clamped to the catalogue range.
+    // An absent value is the catalogue depth, so an old plan keeps exactly the look it had.
+    const depthSpec = FURNITURE_DEPTH[f.type];
+    if (depthSpec) {
+      if (f.depth == null || f.depth === '') {
+        item.depth = depthSpec.value;
+      } else {
+        const value = Number(f.depth);
+        const usable = Number.isFinite(value) && value > 0;
+        item.depth = usable
+          ? Math.round(Math.min(depthSpec.max, Math.max(depthSpec.min, value)) * 1000) / 1000
+          : depthSpec.value;
+        if (!usable || value < depthSpec.min || value > depthSpec.max) {
+          warn('furnitureDepthInvalid', {
+            name: f.name || f.id || f.type,
+            value: usable ? value : String(f.depth),
+            used: item.depth,
+          });
+        }
+      }
+    }
+    // house3d B9: the kitchen's parametric worktop, hob and sink. Missing fields become today's
+    // values; invalid ones are clamped (or fall back to the closest known enum) with a warning.
+    if (f.type === 'kitchen') {
+      const name = f.name || f.id || f.type;
+      for (const [key, spec] of Object.entries(KITCHEN_SPEC)) {
+        if (f[key] == null || f[key] === '') continue;
+        const value = Number(f[key]);
+        if (!Number.isFinite(value) || value < spec.min || value > spec.max) {
+          warn('kitchenFieldInvalid', {
+            name,
+            field: tr(KITCHEN_FIELD_LABEL[key]),
+            value: Number.isFinite(value) ? value : String(f[key]),
+            used: kitchenOf(f)[key],
+          });
+        }
+      }
+      if (f.uppers != null && typeof f.uppers !== 'boolean') {
+        warn('kitchenUppersInvalid', { name });
+      } else if (f.uppers == null && f.upper != null && typeof f.upper !== 'boolean') {
+        warn('kitchenUppersInvalid', { name });
+      }
+      if (f.cooktop != null && !COOKTOPS.includes(f.cooktop)) {
+        warn('kitchenCooktopInvalid', { name, value: String(f.cooktop) });
+      }
+      if (f.sink != null && !SINKS.includes(f.sink)) {
+        warn('kitchenSinkInvalid', { name, value: String(f.sink) });
+      }
+      if (f.backsplash != null && typeof f.backsplash !== 'boolean') {
+        warn('kitchenBacksplashInvalid', { name });
+      }
+      Object.assign(item, kitchenOf(f));
+    }
     return item;
   });
 

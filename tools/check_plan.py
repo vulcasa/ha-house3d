@@ -10,9 +10,12 @@ Geometry it relies on (read from the app, keep in sync):
     "Clearance from the walls" below is measured from that inner face, not from the room line.
   * web/src/three/furniture.js: every piece is centred on `pos`, faces +z before `rot`, and three.js
     turns it with rotation.y = rot, so its front is (sin rot, cos rot) and its back is the -z side.
-    footprint() gives [width, depth]; where the 3D model is bigger than footprint() the real extent is
-    used (see BODY): the bed's headboard is width + 0.16 wide, a desk's chair reaches 0.72 m in front
-    of the desk centre, an island's stools 0.79 m.
+    footprint() gives [width, depth]; a plan's `depth` overrides the catalogue depth (same numbers in
+    DEPTH below and in furniture.js FURNITURE_DEPTH). The kitchen's `uppers: false` leaves out the
+    wall cabinets and its `counterHeight` is then the body's height rule. Where the 3D model is
+    bigger than footprint() the real extent is used (see BODY): the bed's headboard is width + 0.16
+    wide, a desk's chair reaches depth/2 + 0.395 m in front of the desk centre, an island's stools
+    stand 0.36 m in front of the worktop.
   * web/src/three/lights.js: device models (sizes in DEVICE_SIZE), also facing +z.
   * web/src/config.js normalize(): run with node on the plan, so plates come back snapped to their
     wall and resting devices (TV, soundbar, table lamp, speaker...) with the furniture they stand on.
@@ -62,6 +65,65 @@ LANE = 0.9                        # the lane a wide open passage must keep clear
 FACING = 30.0                     # degrees
 OVERLAP_EPS = 0.005               # penetration below this is touching, not overlapping
 
+# Furniture depth catalogue (furniture.js FURNITURE_DEPTH): (default, min, max). A plan's `depth`
+# is clamped to the range, exactly like normalize(); types absent here do not take a depth (a rug
+# uses `size`, a plant's leaves are organic, a shower head derives its reach from its width).
+DEPTH = {
+    'sofa': (0.95, 0.55, 1.8), 'armchair': (0.88, 0.55, 1.4), 'coffeeTable': (0.58, 0.25, 1.2),
+    'tv': (0.4, 0.15, 0.9), 'tvStand': (0.4, 0.15, 0.9), 'sideboard': (0.42, 0.2, 1.0),
+    'diningSet': (0.95, 0.6, 1.6), 'island': (0.86, 0.5, 1.4), 'kitchen': (0.62, 0.4, 1.0),
+    'fridge': (0.68, 0.5, 0.9), 'bed': (2.1, 1.6, 2.6), 'nightstand': (0.4, 0.25, 0.7),
+    'dresser': (0.45, 0.3, 0.8), 'vanity': (0.5, 0.3, 0.8), 'bathtub': (0.78, 0.6, 1.2),
+    'toilet': (0.66, 0.45, 0.9), 'showerGlass': (0.14, 0.08, 0.4), 'desk': (0.65, 0.4, 1.2),
+    'wardrobe': (0.6, 0.35, 1.0), 'bookshelf': (0.32, 0.15, 0.6), 'stairs': (2.8, 1.2, 5.0),
+}
+
+# Kitchen parameters (furniture.js KITCHEN_SPEC): (default, min, max) and the enum fallbacks.
+KITCHEN = {'counterHeight': (0.9, 0.85, 1.0), 'counterThickness': (0.04, 0.02, 0.08),
+           'counterOverhang': (0.02, 0.0, 0.1)}
+
+
+def depth_of(f):
+    """The depth a piece is built with, clamped like furniture.js depthOf(); None if it has none."""
+    spec = DEPTH.get(f.get('type'))
+    if spec is None:
+        return None
+    value = f.get('depth')
+    try:
+        d = float(value)
+    except (TypeError, ValueError):
+        return spec[0]
+    if not math.isfinite(d) or d <= 0:
+        return spec[0]
+    return min(spec[2], max(spec[1], d))
+
+
+def dep(f, default):
+    d = depth_of(f)
+    return default if d is None else d
+
+
+def uppers_of(f):
+    """The wall-cabinet flag: `uppers` is canonical, `upper` is the older field. An invalid
+    `uppers` falls back to True, exactly like kitchenOf() in furniture.js (it does not silently
+    hand control back to the legacy field)."""
+    if isinstance(f.get('uppers'), bool):
+        return f['uppers']
+    if f.get('uppers') is None and isinstance(f.get('upper'), bool):
+        return f['upper']
+    return True
+
+
+def kitchen_value(f, key):
+    default, lo, hi = KITCHEN[key]
+    try:
+        v = float(f.get(key))
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(v):
+        return default
+    return min(hi, max(lo, v))
+
 # rule 1 names tv, dresser, wardrobe, kitchen, bookshelf, sideboard; a TV stand, a vanity (its mirror is
 # on its back) and a toilet (cistern) belong against a wall for the same reason.
 WALL_MOUNTED = {'tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard', 'vanity', 'toilet',
@@ -71,8 +133,11 @@ SEATS = {'sofa', 'armchair'}
 RUG_OK = {'sofa', 'armchair', 'coffeeTable', 'diningSet', 'desk', 'bed', 'nightstand', 'island'}
 
 # Heights (m) of the tall parts, for "blocks a window" and "hides a wall switch".
+# The kitchen is 1.84 m tall with wall cabinets (their top is 2.2 m; 1.84 keeps the old, slightly
+# conservative window test) and exactly the worktop height without them (house3d B9).
 HEIGHT = {'wardrobe': lambda f: f.get('height', 2.1), 'bookshelf': lambda f: f.get('height', 1.8),
-          'kitchen': lambda f: 1.84 if f.get('upper', True) else 0.9, 'fridge': lambda f: 1.92,
+          'kitchen': lambda f: 1.84 if uppers_of(f) else kitchen_value(f, 'counterHeight'),
+          'fridge': lambda f: 1.92,
           'tv': lambda f: 0.46 + 0.62 * (f.get('width') or 1.7) * 0.84 * 0.5625, 'vanity': lambda f: 1.88,
           'dresser': lambda f: 1.02, 'stairs': lambda f: 3.0, 'bed': lambda f: 1.02, 'plant': lambda f: f.get('height', 1.2)}
 
@@ -83,21 +148,22 @@ def body(f, extended=True):
     w = f.get('width')
     t = f['type']
     sizes = {
-        'rug': tuple(f.get('size') or [2, 1.4]), 'sofa': (w or 2.2, 0.95), 'armchair': (0.92, 0.88),
-        'coffeeTable': (w or 1.1, 0.58), 'tv': (w or 1.7, 0.4), 'tvStand': (w or 1.5, 0.4),
-        'sideboard': (w or 1.6, 0.42), 'diningSet': (w or 1.8, 1.9), 'island': (w or 2, 1.1),
-        'kitchen': (w or 3, 0.62), 'fridge': (0.7, 0.68), 'bed': ((w or 1.6) + 0.16, 2.14),
-        'nightstand': (0.46, 0.4), 'dresser': (w or 1.3, 0.45), 'plant': (0.45, 0.45), 'vanity': (w or 1, 0.5),
-        'bathtub': (1.7, 0.78), 'toilet': (0.4, 0.66), 'desk': (w or 1.4, 0.65), 'wardrobe': (w or 1.6, 0.6),
-        'bookshelf': (w or 1, 0.32), 'stairs': (w or 1, f.get('depth') or 2.8),
-        'showerHead': (w or 0.3, 0.14), 'showerGlass': (w or 0.9, 0.05),
+        'rug': tuple(f.get('size') or [2, 1.4]), 'sofa': (w or 2.2, dep(f, 0.95)), 'armchair': (0.92, dep(f, 0.88)),
+        'coffeeTable': (w or 1.1, dep(f, 0.58)), 'tv': (w or 1.7, dep(f, 0.4)), 'tvStand': (w or 1.5, dep(f, 0.4)),
+        'sideboard': (w or 1.6, dep(f, 0.42)), 'diningSet': (w or 1.8, dep(f, 0.95) + 0.95),
+        'island': (w or 2, dep(f, 0.86) + 0.24), 'kitchen': (w or 3, dep(f, 0.62)), 'fridge': (0.7, dep(f, 0.68)),
+        'bed': ((w or 1.6) + 0.16, dep(f, 2.1) + 0.04), 'nightstand': (0.46, dep(f, 0.4)),
+        'dresser': (w or 1.3, dep(f, 0.45)), 'plant': (0.45, 0.45), 'vanity': (w or 1, dep(f, 0.5)),
+        'bathtub': (1.7, dep(f, 0.78)), 'toilet': (0.4, dep(f, 0.66)), 'desk': (w or 1.4, dep(f, 0.65)),
+        'wardrobe': (w or 1.6, dep(f, 0.6)), 'bookshelf': (w or 1, dep(f, 0.32)),
+        'stairs': (w or 1, dep(f, 2.8)), 'showerHead': (w or 0.3, 0.14), 'showerGlass': (w or 0.9, dep(f, 0.14)),
     }
     sw, sd = sizes.get(t, (0.6, 0.6))
     z0, z1 = -sd / 2, sd / 2
     if extended and t == 'desk':
-        z1 = 0.72          # its chair (furniture.js: chair at z 0.5, 0.44 deep)
+        z1 = sd / 2 + 0.395   # its chair (furniture.js: chair at depth/2 + 0.175, 0.44 deep)
     if extended and t == 'island':
-        z1 = 0.79          # its stools
+        z1 = sd / 2 + 0.24    # its stools stand 0.36 m in front of the worktop edge
     return sw / 2, z0, z1
 
 

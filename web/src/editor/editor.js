@@ -5,7 +5,7 @@
 import editorCss from './editor.css?inline';
 import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES, clampFloorRaise, LAUNDRY_TYPES, LAUNDRY_HEIGHT } from '../config.js';
 import { createWorld } from '../three/world.js';
-import { FURNITURE_TYPES, WALL_FURNITURE, footprint } from '../three/furniture.js';
+import { FURNITURE_TYPES, WALL_FURNITURE, footprint, depthLimits, KITCHEN_SPEC, COOKTOPS, SINKS } from '../three/furniture.js';
 import { h, clamp } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { tr, t as tf } from '../i18n.js';
@@ -2252,6 +2252,7 @@ export async function bootEditor(root, options = {}) {
   }
 
   const number = (step = 0.05) => h('input', { type: 'number', step, inputmode: 'decimal' });
+  const numberRange = (min, max, step = 0.01) => h('input', { type: 'number', min, max, step, inputmode: 'decimal' });
   const parseNum = (v) => (v === '' || Number.isNaN(Number(v)) ? undefined : Number(v));
   const text = () => h('input', { type: 'text', spellcheck: 'false' });
   const choice = (options) => h('select', options.map((o) => (Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))));
@@ -2755,6 +2756,17 @@ export async function bootEditor(root, options = {}) {
     } else if (kind === 'furniture') {
       const stairs = item.type === 'stairs';
       const wall = WALL_FURNITURE.includes(item.type);
+      const depthSpec = depthLimits(item.type);
+      const depthInput = number(0.05);
+      if (depthSpec) {
+        depthInput.min = depthSpec.min;
+        depthInput.max = depthSpec.max;
+        depthInput.placeholder = String(depthSpec.value);
+      }
+      const kitchen = item.type === 'kitchen';
+      const kitchenNumber = (key, label) => bind(label, numberRange(KITCHEN_SPEC[key].min, KITCHEN_SPEC[key].max), {
+        ...optional(item, key), parse: optNum,
+      });
       head(typeLabel(item.type), stairs ? 'Up to the floor above' : wall ? 'Wall-mounted' : 'Decoration only', true);
       nodes.push(section('Furniture',
         bind('Type', choice(FURNITURE_TYPES.map((t) => [t, typeLabel(t)])), {
@@ -2763,14 +2775,20 @@ export async function bootEditor(root, options = {}) {
             item.type = v;
             // house3d: a wall-mounted piece goes straight onto the nearest wall of its room
             if (WALL_FURNITURE.includes(v)) snapFurnitureToWall(item, item.pos);
+            // house3d B3: a depth kept from the previous type may be outside the new type's range.
+            const next = depthLimits(v);
+            if (next && item.depth != null && (item.depth < next.min || item.depth > next.max)) delete item.depth;
           },
           event: 'change',
         }),
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
-        row(bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum }),
-          bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum })),
-        wall ? bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum })
-          : stairs ? bind('Length, m', number(0.1), { ...optional(item, 'depth'), parse: optNum }) : bind('Colour (hex, optional)', text(), optional(item, 'color')),
+        row(
+          bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum }),
+          depthSpec ? bind(stairs ? 'Length, m' : 'Depth, m', depthInput, { ...optional(item, 'depth'), parse: optNum }) : null),
+        row(
+          bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum }),
+          wall ? bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum })
+            : stairs ? null : bind('Colour (hex, optional)', text(), optional(item, 'color'))),
         h('div.fields',
           h('button.btn', { onclick: () => rotate(90) }, icon('rotateCw', 14, 2.2), 'Turn 90°'),
           h('button.btn', { onclick: duplicate }, icon('duplicate', 14, 2.2), 'Duplicate')),
@@ -2778,6 +2796,35 @@ export async function bootEditor(root, options = {}) {
           ? tf('Wall-mounted: it snaps to the nearest wall of its room and faces into the room (hold {key} to place it freely). Width and height are its real size, in metres.', { key: K.alt })
           : stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
             : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
+      if (kitchen) {
+        nodes.push(section('Kitchen',
+          bind('Wall cabinets', h('input', { type: 'checkbox' }), {
+            get: () => item.uppers !== false && item.upper !== false,
+            set: (v) => {
+              if (v) { delete item.uppers; delete item.upper; } else item.uppers = false;
+            },
+            event: 'change',
+          }),
+          row(kitchenNumber('counterHeight', 'Counter height, m'), kitchenNumber('counterThickness', 'Counter thickness, m')),
+          row(kitchenNumber('counterOverhang', 'Counter overhang, m')),
+          row(
+            bind('Cooktop', choice([['none', 'None'], ['gas', 'Gas'], ['induction', 'Induction']]), {
+              get: () => (COOKTOPS.includes(item.cooktop) ? item.cooktop : 'induction'),
+              set: (v) => { if (v === 'induction') delete item.cooktop; else item.cooktop = v; },
+              event: 'change',
+            }),
+            bind('Sink', choice([['none', 'None'], ['single', 'Single basin'], ['double', 'Double basin']]), {
+              get: () => (SINKS.includes(item.sink) ? item.sink : 'single'),
+              set: (v) => { if (v === 'single') delete item.sink; else item.sink = v; },
+              event: 'change',
+            })),
+          bind('Backsplash', h('input', { type: 'checkbox' }), {
+            get: () => item.backsplash === true,
+            set: (v) => { if (v) item.backsplash = true; else delete item.backsplash; },
+            event: 'change',
+          }),
+          h('p.note', 'Defaults reproduce the fixed kitchen: a 0.90 m worktop, 4 cm thick with a 2 cm overhang, an induction hob and a single basin. Depth is the worktop depth; the base run is 2 cm shallower.')));
+      }
       nodes.push(copySection('furniture', sel.index));
     } else if (kind === 'opening') {
       head(openingLabel(item.type || 'door'), 'A gap or a window in a wall', true);

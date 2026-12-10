@@ -43,6 +43,14 @@ open/close and the position slider call `cover.open_cover`, `cover.close_cover` 
 | `type: "thermostat"` | ac | A wall screen instead of a split AC. |
 | `type: "showerHead"` | furniture | A wall-mounted shower: riser, mixer and a round head on an arm. `width` is the head's diameter (0.12–0.6 m, default 0.3), `height` the height of the head above the floor (default 2.0). It snaps to a wall and faces into the room. |
 | `type: "showerGlass"` | furniture | A glass shower door: a framed, transparent leaf with a hinge and a handle. `width` × `height` are the leaf's real size (default 0.9 × 2.0 m). It snaps to a wall and faces into the room; the glass never hides the room behind it. |
+| `depth` | furniture | Depth in metres of every piece with a rectangular body (`sofa`, `armchair`, `coffeeTable`, `tv`, `tvStand`, `sideboard`, `diningSet`, `island`, `kitchen`, `fridge`, `bed`, `nightstand`, `dresser`, `vanity`, `bathtub`, `toilet`, `showerGlass`, `desk`, `wardrobe`, `bookshelf`, `stairs`). Missing = the catalogue depth, so old plans look unchanged. `normalize()` clamps it to the type's range with a warning; the editor shows the same range next to Width. A rug uses `size`, a plant's leaves are organic, and a shower head's reach comes from its head width. |
+| `uppers: false` | kitchen | Leave out the wall/upper cabinets: only the base run and worktop. `upper` (the first kitchen release's name) is still read when `uppers` is absent. Default `true`. |
+| `counterHeight` | kitchen | Worktop top height in metres, 0.85–1.0 (default 0.9). |
+| `counterThickness` | kitchen | Worktop thickness in metres, 0.02–0.08 (default 0.04). |
+| `counterOverhang` | kitchen | How far the worktop overhangs the base run, 0–0.1 m (default 0.02); the base cabinets are that much shallower than `depth`. |
+| `cooktop` | kitchen | `none`, `gas` (four grates and burner caps) or `induction` (dark glass with rings). Default `induction`, matching the original fixed kitchen. |
+| `sink` | kitchen | `none`, `single` or `double`, with a rim, recess and mixer tap. Default `single`. |
+| `backsplash` | kitchen | A splashback panel on the wall above the worktop. Default `false`. |
 | `stackedOn: "<id>"` | washer, dryer | Stands this unit on the washer or dryer with that id, in the same room: its height becomes that unit's height + 0.85 m (a 2 cm stacking-kit plate fills the gap above the lower unit). Only the height comes from the stack — choosing the base in the editor copies its X/Z once so the upper starts exactly on top, after which X and Z stay independent, so moving the lower one does not move the upper one. A missing, other-room or non-laundry target and a loop of stacks are ignored with a warning and the unit is drawn on the floor. |
 | `underlay: { src, x, z, w, h, opacity, hidden, locked }` | plan | A photo or scan of the real floor plan, drawn under the rooms to trace over. `x`/`z` is its top-left corner and `w`/`h` its size in metres; `src` is an image data URL (JPEG/PNG/WebP/GIF, at most 1.5 MB decoded), so the picture travels inside the plan and through Home Assistant's config store. `opacity` is 0.05–1 (default 0.55), `hidden` hides it, `locked` protects it from replace/fit/calibrate. Optional and additive: older plans have none, readers that don't know the field ignore it, and a broken one is dropped with a warning. |
 
@@ -68,6 +76,19 @@ value per rectangle, so the bay can be part of the living room and still be rais
 - **Other tools:** `tools/check_plan.py` adds the raise where height matters (tall furniture in
   front of a window, a plate hidden behind furniture). It still reports plan-view overlaps: a
   raised floor does not free the same footprint at another height for another piece.
+
+## Kitchen
+
+A `kitchen` is a parametric builder: the base run and worktop always, wall cabinets unless
+`uppers: false`, and a worktop with an optional hob, sink and splashback. `width` is the run's
+length and `depth` the worktop depth; the base cabinets are `depth - counterOverhang` deep. The
+worktop top is `counterHeight`, its slab `counterThickness`. Missing fields fall back to the
+original fixed kitchen (0.90 m counter, 4 cm top, 2 cm overhang, induction hob, single basin, no
+splashback), so a plan written before these fields renders exactly as before. `normalize()` clamps
+each number to its range and turns an unknown `cooktop` / `sink` into the default, with a warning;
+the editor's **Kitchen** section edits them. The plan footprint stays the base run (`width` ×
+`depth`), which is what `check_plan.py` tests; with `uppers: false` its height rule uses
+`counterHeight` instead of the wall-cabinet height.
 
 ## Found automatically (nothing to configure)
 
