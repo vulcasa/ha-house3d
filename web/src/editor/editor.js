@@ -3,9 +3,9 @@
 // real devices. On a phone the same pieces are laid out for a finger: the plan fills the
 // screen, the inspector is a sheet from the bottom, pinch zooms and drag pans.
 import editorCss from './editor.css?inline';
-import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES, clampFloorRaise } from '../config.js';
+import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES, clampFloorRaise, LAUNDRY_TYPES, LAUNDRY_HEIGHT } from '../config.js';
 import { createWorld } from '../three/world.js';
-import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
+import { FURNITURE_TYPES, WALL_FURNITURE, footprint } from '../three/furniture.js';
 import { h, clamp } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { tr, t as tf } from '../i18n.js';
@@ -40,6 +40,7 @@ const TYPE_LABEL = {
   diningSet: 'Dining set', island: 'Kitchen island', kitchen: 'Kitchen counter', bed: 'Bed', nightstand: 'Nightstand',
   dresser: 'Dresser', plant: 'Plant', vanity: 'Vanity', bathtub: 'Bathtub', toilet: 'Toilet', desk: 'Desk',
   wardrobe: 'Wardrobe', bookshelf: 'Bookshelf', stairs: 'Stairs', rug: 'Rug',
+  showerHead: 'Shower head', showerGlass: 'Shower glass door',
 };
 const WALL_LABEL = { north: 'North', south: 'South', east: 'East', west: 'West' };
 const SCENE_LABEL = { sun: 'Sun', sofa: 'Sofa', film: 'Film', moon: 'Moon', door: 'Door', table: 'Table', bed: 'Bed', tv: 'TV', power: 'Power', sparkles: 'Sparkles' };
@@ -100,6 +101,26 @@ function planGlyph(name, x, y, size, counterRot = 0) {
   for (const [a, v] of [['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2.2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']]) g.setAttribute(a, v);
   g.append(...[...src.childNodes]);
   return g;
+}
+// house3d: plan marks for the wall-mounted bathroom pieces, in the piece's own local metres.
+const WALL_MARK = { stroke: 'rgba(255, 255, 255, 0.55)', 'stroke-width': 0.022, fill: 'none', 'pointer-events': 'none' };
+function showerHeadMarks(w, d) {
+  const r = Math.min(w / 2, 0.16);
+  const y = d / 2 - r - 0.02;
+  return [
+    sv('line', { ...WALL_MARK, x1: 0, y1: -d / 2 + 0.02, x2: 0, y2: y - r }),
+    sv('circle', { ...WALL_MARK, cx: 0, cy: y, r }),
+    sv('circle', { cx: 0, cy: -d / 2 + 0.07, r: 0.035, fill: 'rgba(255, 255, 255, 0.4)', stroke: 'none', 'pointer-events': 'none' }),
+  ];
+}
+function showerGlassMarks(w) {
+  return [
+    sv('line', { ...WALL_MARK, stroke: 'rgba(200, 232, 248, 0.85)', 'stroke-width': 0.035, x1: -w / 2, y1: 0, x2: w / 2, y2: 0 }),
+    // the swing of the hinged leaf, into the room
+    sv('path', { d: `M${w / 2} 0A${w} ${w} 0 0 1 ${-w / 2} ${w}`, fill: 'none', stroke: 'rgba(255, 255, 255, 0.2)', 'stroke-width': 0.018, 'stroke-dasharray': '0.08 0.06', 'pointer-events': 'none' }),
+    sv('circle', { cx: w / 2 - 0.07, cy: 0, r: 0.03, fill: 'rgba(255, 255, 255, 0.55)', stroke: 'none', 'pointer-events': 'none' }),
+    sv('circle', { cx: -w / 2 + 0.025, cy: 0, r: 0.022, fill: 'rgba(255, 255, 255, 0.45)', stroke: 'none', 'pointer-events': 'none' }),
+  ];
 }
 
 // The outline of a union of rectangles [x, z, w, d]: every edge piece not shared with another
@@ -1206,7 +1227,9 @@ export async function bootEditor(root, options = {}) {
       if (!room) return toast('Add a room first', true);
       list.push({ id: uniqueId(`${room.id}.ac`), name: tf('{room} AC', { room: room.name }), room: room.id, wall: 'north', pos: [center[0], room.rect[1]], y: 2.2 });
     } else if (kind === 'furniture') {
-      list.push(stamp(type === 'stairs' ? { type, pos: center, rot: 0, width: 1, depth: 2.8 } : { type: type || 'sofa', pos: center, rot: 0 }));
+      const piece = stamp(type === 'stairs' ? { type, pos: center, rot: 0, width: 1, depth: 2.8 } : { type: type || 'sofa', pos: center, rot: 0 });
+      if (WALL_FURNITURE.includes(piece.type)) snapFurnitureToWall(piece, center);
+      list.push(piece);
     } else if (kind === 'opening') {
       if (!room) return toast('Add a room first', true);
       // A door on the near (south) wall; a window on the far (north) one, where the 3D model shows it.
@@ -1247,7 +1270,10 @@ export async function bootEditor(root, options = {}) {
       if (kind === 'ac') {
         const along = item.wall === 'north' || item.wall === 'south' ? 0 : 1;
         copy.pos[along] = fix(copy.pos[along] + 1.1);
-      } else copy.pos = [fix(item.pos[0] + 0.5), fix(item.pos[1])];
+      } else {
+        copy.pos = [fix(item.pos[0] + 0.5), fix(item.pos[1])];
+        delete copy.stackedOn; // a copy is not another unit on the same stack
+      }
     } else if (kind === 'furniture') {
       copy.pos = [fix(item.pos[0] + 0.4), fix(item.pos[1] + 0.4)];
     } else if (kind === 'opening') {
@@ -1623,8 +1649,10 @@ export async function bootEditor(root, options = {}) {
       },
         sv('rect', { x: -w / 2, y: -d / 2, width: w, height: d, rx: stairs ? 0.02 : 0.06 }),
         ...(stairs ? stairsMarks(w, d, 'p-stairs')
-          // a tick marks the front of the piece
-          : [sv('path', { d: `M${-w / 4} ${d / 2}H${w / 4}`, class: 'front' })])));
+          : f.type === 'showerHead' ? showerHeadMarks(w, d)
+            : f.type === 'showerGlass' ? showerGlassMarks(w)
+              // a tick marks the front of the piece
+              : [sv('path', { d: `M${-w / 4} ${d / 2}H${w / 4}`, class: 'front' })])));
     });
 
     doc.openings.forEach((o, i) => {
@@ -1776,6 +1804,42 @@ export async function bootEditor(root, options = {}) {
         { axis: 'z', c: x, a: z, b: z + d }, { axis: 'z', c: x + w, a: z, b: z + d });
     }
     return out;
+  }
+
+  // house3d: a wall-mounted piece (a shower head, a glass shower door) goes on the wall of its room
+  // nearest the point and faces into the room. Its back sits on the wall's inner face: 0.10 m for an
+  // outside wall, 0.05 m between two rooms (the wall thicknesses in three/house.js).
+  function snapFurnitureToWall(item, [px, pz]) {
+    const [w, d] = footprint(item);
+    let best = null;
+    for (const r of levelRooms()) {
+      const [x, z, rw, rd] = r.rect;
+      // [axis, fixed coordinate, start, end, facing rotation, inward normal]
+      const edges = [
+        ['x', z, x, x + rw, 0, 0, 1], ['x', z + rd, x, x + rw, 180, 0, -1],
+        ['z', x, z, z + rd, 90, 1, 0], ['z', x + rw, z, z + rd, -90, -1, 0],
+      ];
+      for (const [axis, c, a, b, rot, nx, nz] of edges) {
+        if (b - a < w - 1e-6) continue;
+        const along = axis === 'x' ? px : pz;
+        const across = axis === 'x' ? pz : px;
+        const t = clamp(along, a + w / 2, b - w / 2);
+        const dist = Math.hypot(along - t, across - c);
+        if (!best || dist < best.dist) best = { dist, axis, c, t, rot, nx, nz };
+      }
+    }
+    if (!best) return;
+    const x = best.axis === 'x' ? best.t : best.c;
+    const z = best.axis === 'x' ? best.c : best.t;
+    const shared = levelRooms().some((r) => {
+      const [rx, rz, rw, rd] = r.rect;
+      const ox = x - best.nx * 0.04;
+      const oz = z - best.nz * 0.04;
+      return ox > rx && ox < rx + rw && oz > rz && oz < rz + rd;
+    });
+    const gap = d / 2 + (shared ? 0.05 : 0.1);
+    item.pos = best.axis === 'x' ? [fix(best.t), fix(best.c + best.nz * gap)] : [fix(best.c + best.nx * gap), fix(best.t)];
+    item.rot = best.rot;
   }
 
   // Lays a door or a window of length `len` on the wall nearest to the point, centred there.
@@ -2095,7 +2159,11 @@ export async function bootEditor(root, options = {}) {
       snapAC(doc.acs[drag.index], [px, pz]);
     } else {
       const item = doc[KEYS[drag.kind]][drag.index];
-      item.pos = [fix(drag.pos[0] + dx), fix(drag.pos[1] + dz)];
+      if (drag.kind === 'furniture' && !free && WALL_FURNITURE.includes(item.type)) {
+        snapFurnitureToWall(item, [px, pz]); // it slides along the nearest wall and faces the room
+      } else {
+        item.pos = [fix(drag.pos[0] + dx), fix(drag.pos[1] + dz)];
+      }
       if (drag.kind === 'light') {
         const room = roomAt(item.pos);
         if (room) item.room = room.id;
@@ -2234,6 +2302,42 @@ export async function bootEditor(root, options = {}) {
 
   // Linking to a real device: links.deviceSection / links.sensorSection (connections.js).
   const linkHooks = { snapshot: () => snapshot(), changed: (note) => { touch(); if (note) toast(note); } };
+
+  // house3d: a washer / dryer can stand on the other one in the same room ("stackedOn"). Only its
+  // height comes from the base unit; X/Z stay where the plan puts them, so moving the lower unit
+  // does not move the upper one — line them up by moving both.
+  function stackSection(item) {
+    const others = doc.lights.filter((l) => l !== item && LAUNDRY_TYPES.includes(l.type) && l.room === item.room);
+    const chain = (l) => {
+      const out = new Set();
+      let cur = l;
+      while (cur?.stackedOn && !out.has(cur.id)) {
+        out.add(cur.id);
+        cur = doc.lights.find((x) => x.id === cur.stackedOn);
+      }
+      return out;
+    };
+    // A base must be free (one unit on top) and must not itself stand on this unit (a loop).
+    const options = others
+      .filter((l) => !doc.lights.some((u) => u !== item && u.stackedOn === l.id) && !chain(l).has(item.id))
+      .map((l) => [l.id, tf('{name} · {type}', { name: l.name || l.id, type: typeLabel(l.type) })]);
+    return section('Stacked laundry',
+      bind('Put it on top of', choice([['', '— on the floor —'], ...options]), {
+        get: () => item.stackedOn || '',
+        set: (v) => {
+          if (!v) { delete item.stackedOn; return; }
+          item.stackedOn = v;
+          delete item.y;
+          // Line it up on the lower unit once; from here on X/Z are independent, as documented.
+          const base = doc.lights.find((l) => l.id === v);
+          if (base && Array.isArray(base.pos)) item.pos = [...base.pos];
+        },
+        event: 'change',
+      }),
+      h('p.note', tf('The upper unit stands on the lower one, {up} m up, with a 2 cm stacking kit in the gap. Choosing it lines the upper unit up on top; after that X and Z stay independent, so move both to keep them lined up.', {
+        up: LAUNDRY_HEIGHT.toFixed(2),
+      })));
+  }
 
   // house3d: "ask before turning off" for any linked device; a TV / soundbar asks both ways by default.
   // house3d: a presence sensor's entities. Point it (Rotation / right-drag) the way it looks:
@@ -2501,9 +2605,10 @@ export async function bootEditor(root, options = {}) {
               : s ? tf('Over a {surface}, but placed by its own height.', { surface: typeLabel(s.type) }) : 'Nothing under it: it stands at its own height.'),
           ];
         })(),
-        row(bind('Height (auto if empty)', number(), { ...optional(item, 'y'), parse: optNum }),
+        row(LAUNDRY_TYPES.includes(item.type) && item.stackedOn ? null : bind('Height (auto if empty)', number(), { ...optional(item, 'y'), parse: optNum }),
           bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum })),
         item.type === 'strip' ? bind('Strip length, m', number(0.1), { ...prop(item, 'length', 1), parse: parseNum }) : null),
+      LAUNDRY_TYPES.includes(item.type) ? stackSection(item) : null,
       item.type === 'presence' ? presenceSection(item) : null,
       item.type === 'ceilingFan' ? section('Ceiling fan',
         bind('Has a light', h('input', { type: 'checkbox' }), {
@@ -2583,18 +2688,30 @@ export async function bootEditor(root, options = {}) {
       confirmSection(item));
     } else if (kind === 'furniture') {
       const stairs = item.type === 'stairs';
-      head(stairs ? tr('Stairs') : typeLabel(item.type), stairs ? 'Up to the floor above' : 'Decoration only', true);
+      const wall = WALL_FURNITURE.includes(item.type);
+      head(typeLabel(item.type), stairs ? 'Up to the floor above' : wall ? 'Wall-mounted' : 'Decoration only', true);
       nodes.push(section('Furniture',
-        bind('Type', choice(FURNITURE_TYPES.map((t) => [t, typeLabel(t)])), { ...prop(item, 'type'), event: 'change' }),
+        bind('Type', choice(FURNITURE_TYPES.map((t) => [t, typeLabel(t)])), {
+          get: () => item.type,
+          set: (v) => {
+            item.type = v;
+            // house3d: a wall-mounted piece goes straight onto the nearest wall of its room
+            if (WALL_FURNITURE.includes(v)) snapFurnitureToWall(item, item.pos);
+          },
+          event: 'change',
+        }),
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
         row(bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum }),
           bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum })),
-        stairs ? bind('Length, m', number(0.1), { ...optional(item, 'depth'), parse: optNum }) : bind('Colour (hex, optional)', text(), optional(item, 'color')),
+        wall ? bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum })
+          : stairs ? bind('Length, m', number(0.1), { ...optional(item, 'depth'), parse: optNum }) : bind('Colour (hex, optional)', text(), optional(item, 'color')),
         h('div.fields',
           h('button.btn', { onclick: () => rotate(90) }, icon('rotateCw', 14, 2.2), 'Turn 90°'),
           h('button.btn', { onclick: duplicate }, icon('duplicate', 14, 2.2), 'Duplicate')),
-        h('p.note', stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
-          : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
+        h('p.note', wall
+          ? tf('Wall-mounted: it snaps to the nearest wall of its room and faces into the room (hold {key} to place it freely). Width and height are its real size, in metres.', { key: K.alt })
+          : stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
+            : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
       nodes.push(copySection('furniture', sel.index));
     } else if (kind === 'opening') {
       head(openingLabel(item.type || 'door'), 'A gap or a window in a wall', true);

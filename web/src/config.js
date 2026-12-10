@@ -26,6 +26,11 @@ export const ledState = (l) => (typeof l.led === 'string' && /^#[0-9a-f]{6}$/i.t
 export const DEVICE_TYPES = ['ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
 // house3d: fixtures that stand on the floor, so a room's raised floor lifts the whole model.
 const FLOOR_FIXTURES = new Set(['floor', 'floorFan', 'fan', 'appliance', 'washer', 'dryer', 'fridge', 'bike']);
+// house3d: stacked laundry. A washer or dryer may stand on the other one: its "stackedOn" names the
+// unit below it, and only its height comes from the stack (X/Z stay independent). Its y is the lower
+// unit's height; three/lights.js draws the unit 2 cm higher, on the stacking kit in the gap.
+export const LAUNDRY_TYPES = ['washer', 'dryer'];
+export const LAUNDRY_HEIGHT = 0.85;
 const PLATE_Y = { switch: 1.2, outlet: 0.3 };
 
 // house3d: furniture tops (metres, matching three/furniture.js) that small devices stand on.
@@ -195,6 +200,8 @@ const WARNING_TEXT = {
   unknownAcWall: 'Air conditioner "{name}" has an unknown wall "{wall}"; putting it on the north wall.',
   floorRaiseInvalid: 'Room "{name}" has an invalid raised floor ({value} m); using {used} m.',
   underlayIgnored: 'The floor-plan image could not be used (not an image data URL, over 1.5 MB, or missing its size), so it is left out.',
+  stackMissing: '"{name}" is stacked on "{on}", which is not a washer or dryer in its room; standing it on the floor.',
+  stackCycle: '"{name}" is stacked in a loop; standing it on the floor.',
 };
 export function warningText(warning) {
   const key = WARNING_TEXT[warning?.code];
@@ -393,6 +400,53 @@ export function normalize(raw) {
   for (const l of lights) {
     need(!l.poweredBy || lightIds.has(l.poweredBy), t('"{id}" is powered by unknown "{by}"', { id: l.id, by: l.poweredBy }));
     need(l.poweredBy !== l.id, t('"{id}" cannot power itself', { id: l.id }));
+  }
+
+  // house3d: stacked laundry. `stackedOn` names the washer / dryer under this one; its height is the
+  // lower unit's height plus the stacking kit, and nothing else moves (X/Z stay independent). A
+  // target that is missing, in another room or not a washer / dryer, and a loop of stacks, are
+  // left out with a warning: the plan still opens and the unit stands on the floor.
+  const laundry = lights.filter((l) => LAUNDRY_TYPES.includes(l.type));
+  if (laundry.some((l) => l.stackedOn != null)) {
+    const byId = new Map(laundry.map((l) => [l.id, l]));
+    const below = new Map(); // upper id -> lower id, only the stacks that can be drawn
+    for (const l of laundry) {
+      if (l.stackedOn == null) continue;
+      const base = byId.get(l.stackedOn);
+      if (!base || base.room !== l.room) {
+        warn('stackMissing', { name: l.name, on: String(l.stackedOn) });
+        continue;
+      }
+      below.set(l.id, base.id);
+    }
+    // A loop (A on B, B on A) cannot give either unit a height: leave all of it on the floor.
+    const loop = new Set();
+    for (const l of laundry) {
+      if (!below.has(l.id) || loop.has(l.id)) continue;
+      const path = [];
+      const seen = new Map();
+      let cur = l.id;
+      while (below.has(cur) && !seen.has(cur)) { seen.set(cur, path.length); path.push(cur); cur = below.get(cur); }
+      if (seen.has(cur)) for (const id of path.slice(seen.get(cur))) loop.add(id);
+    }
+    for (const id of loop) {
+      warn('stackCycle', { name: byId.get(id).name });
+      below.delete(id);
+    }
+    const heights = new Map();
+    const heightOf = (l) => {
+      if (heights.has(l.id)) return heights.get(l.id);
+      const own = Number.isFinite(l.y) ? l.y : 0;
+      const base = below.has(l.id) ? byId.get(below.get(l.id)) : null;
+      const y = base ? heightOf(base) + LAUNDRY_HEIGHT : own;
+      heights.set(l.id, y);
+      return y;
+    };
+    for (const l of laundry) {
+      if (!below.has(l.id)) continue;
+      l.y = heightOf(l);
+      l.stacked = true;
+    }
   }
 
   // house3d: what a light entry really is (lamp, wall plate or dumb device), and where a plate sits.
