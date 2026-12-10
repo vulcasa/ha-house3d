@@ -22,6 +22,20 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 
 ---
 
+## Recorded production defects (2026-12-10, v0.2.3)
+
+Reported against a real install; fix them together in the next patch release. Until then they are
+known limitations, not regressions to chase one by one.
+
+| ID | Defect | Where | Acceptance |
+|---|---|---|---|
+| B1 | A room with `floorRaise` set to **stone** still renders the raised platform top as **oak**. | platform mesh/material in [`house.js`](../web/src/three/house.js), raised-floor work | The platform top uses the room's own floor material (stone), and the step edge stays a solid side. Demo plan can reproduce with a stone room + `floorRaise`. |
+| B2 | Two devices placed exactly on top of each other in the editor: only the top one can be selected, the lower one is unreachable. | hit-testing / `select()` in [`editor.js`](../web/src/editor/editor.js) | A second click (or Alt+click, or the Items list) cycles to the device below; the lower device can be selected, moved and deleted without moving the upper one. |
+| B3 | Furniture only exposes **width**; there is no depth/length control, although the 3D builders already take a depth. | furniture inspector in [`editor.js`](../web/src/editor/editor.js), `FURNITURE_TYPES`, `docs/plan-format.md` | Every depth-aware furniture type gets a `depth` field (default = its catalogue depth), editable in the inspector, saved/exported, honoured by 3D/footprint/SVG and `check_plan.py`. |
+| B4 | After **Save & apply** and closing the editor, the viewer still shows the old plan; a manual page refresh is needed. | editor close → viewer rebuild (`main.js`, `panel-entry.js`, `world`) | Closing the editor re-reads the saved plan and rebuilds the current floor/rooms/devices without a browser refresh (camera may reset); an open editor's unsaved changes must not leak in. |
+
+---
+
 ## M0 — Foundation (≈1.5 days; partly done)
 
 | ID | Item | Status | Acceptance |
