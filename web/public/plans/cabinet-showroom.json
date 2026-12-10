@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "name": "Cabinet showroom",
+  "wallHeight": 2.6,
+  "interiorWallHeight": 1.25,
+  "camera": {
+    "azimuth": 30,
+    "elevation": 38
+  },
+  "outdoorTemp": 24,
+  "north": 20,
+  "rooms": [
+    {
+      "id": "showroom",
+      "name": "Cabinet showroom",
+      "rect": [
+        0,
+        0,
+        5.2,
+        4.2
+      ],
+      "floor": "oak"
+    }
+  ],
+  "openings": [
+    {
+      "type": "door",
+      "from": [
+        3.5,
+        4.2
+      ],
+      "to": [
+        4.3,
+        4.2
+      ]
+    },
+    {
+      "type": "window",
+      "from": [
+        2.5,
+        0
+      ],
+      "to": [
+        3.3,
+        0
+      ],
+      "sill": 0.95,
+      "head": 2.05
+    }
+  ],
+  "furniture": [
+    {
+      "type": "cabinet",
+      "family": "wardrobe",
+      "pos": [
+        1.1,
+        0.4
+      ],
+      "rot": 0,
+      "width": 1.8,
+      "depth": 0.6,
+      "height": 2.2,
+      "plinth": 0.08,
+      "color": "#e9e6df",
+      "handle": "bar",
+      "modules": [
+        {
+          "kind": "door"
+        },
+        {
+          "kind": "door"
+        },
+        {
+          "kind": "drawer",
+          "n": 3
+        }
+      ]
+    },
+    {
+      "type": "cabinet",
+      "family": "sideboard",
+      "pos": [
+        3.05,
+        0.325
+      ],
+      "rot": 0,
+      "width": 1.5,
+      "depth": 0.45,
+      "height": 0.55,
+      "plinth": 0.06,
+      "color": "#c08f5e",
+      "handle": "knob",
+      "modules": [
+        {
+          "kind": "door"
+        },
+        {
+          "kind": "open",
+          "shelves": 1
+        },
+        {
+          "kind": "door"
+        }
+      ]
+    },
+    {
+      "type": "cabinet",
+      "family": "base",
+      "pos": [
+        0.4,
+        2.0
+      ],
+      "rot": 90,
+      "width": 2.2,
+      "depth": 0.6,
+      "height": 0.88,
+      "plinth": 0.1,
+      "top": "#2f3338",
+      "color": "#93a48f",
+      "handle": "bar",
+      "modules": [
+        {
+          "kind": "drawer",
+          "n": 3
+        },
+        {
+          "kind": "door"
+        }
+      ]
+    },
+    {
+      "type": "cabinet",
+      "family": "wall",
+      "pos": [
+        0.275,
+        2.0
+      ],
+      "rot": 90,
+      "y": 1.45,
+      "width": 2.2,
+      "depth": 0.35,
+      "height": 0.72,
+      "color": "#dcd7cd",
+      "handle": "bar",
+      "modules": [
+        {
+          "kind": "door"
+        },
+        {
+          "kind": "door"
+        }
+      ]
+    },
+    {
+      "type": "cabinet",
+      "family": "tall",
+      "pos": [
+        0.4,
+        3.55
+      ],
+      "rot": 90,
+      "width": 0.9,
+      "depth": 0.6,
+      "height": 2.1,
+      "plinth": 0.1,
+      "top": "#2f3338",
+      "color": "#c8b9a2",
+      "handle": "knob",
+      "modules": [
+        {
+          "kind": "door"
+        }
+      ]
+    },
+    {
+      "type": "cabinet",
+      "family": "vanity",
+      "pos": [
+        1.2,
+        3.86
+      ],
+      "rot": 180,
+      "width": 0.9,
+      "depth": 0.48,
+      "height": 0.82,
+      "plinth": 0.1,
+      "top": "#e7e4de",
+      "color": "#8b93a7",
+      "handle": "knob",
+      "modules": [
+        {
+          "kind": "door"
+        },
+        {
+          "kind": "drawer",
+          "n": 2
+        }
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "id": "showroom.ceiling",
+      "name": "Ceiling light",
+      "room": "showroom",
+      "type": "ceiling",
+      "pos": [
+        2.6,
+        2.1
+      ],
+      "capabilities": [
+        "brightness",
+        "temp"
+      ]
+    },
+    {
+      "id": "showroom.spots",
+      "name": "Counter spots",
+      "room": "showroom",
+      "type": "spots",
+      "pos": [
+        1.4,
+        2.0
+      ],
+      "capabilities": [
+        "brightness",
+        "temp"
+      ]
+    },
+    {
+      "id": "showroom.lamp",
+      "name": "Sideboard lamp",
+      "room": "showroom",
+      "type": "table",
+      "pos": [
+        3.05,
+        0.325
+      ],
+      "capabilities": [
+        "brightness"
+      ]
+    },
+    {
+      "id": "showroom.kettle",
+      "name": "Kettle",
+      "room": "showroom",
+      "type": "appliance",
+      "pos": [
+        0.4,
+        2.6
+      ],
+      "length": 0.28
+    },
+    {
+      "id": "showroom.switch",
+      "name": "Light switch",
+      "room": "showroom",
+      "type": "switch",
+      "pos": [
+        2.9,
+        4.2
+      ]
+    },
+    {
+      "id": "showroom.outlet",
+      "name": "Outlet",
+      "room": "showroom",
+      "type": "outlet",
+      "pos": [
+        5.2,
+        3.7
+      ]
+    }
+  ],
+  "acs": [],
+  "scenes": [
+    {
+      "id": "day",
+      "name": "Day",
+      "icon": "sun",
+      "lights": {
+        "*": {
+          "on": true,
+          "brightness": 0.9,
+          "temp": 3200
+        }
+      }
+    }
+  ]
+}

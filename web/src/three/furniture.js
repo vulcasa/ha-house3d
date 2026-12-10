@@ -2,6 +2,9 @@
 // centred on its footprint and facing +z; the plan's "rot" turns it from there.
 import * as THREE from 'three';
 import { box, cyl, mat, at, rng } from './kit.js';
+// house3d CABINET (docs/CABINET.zh-CN.md): the parametric cabinet is its own module; it is a
+// first-class catalogue type now, so it lives in `builders` below like every fixed piece.
+import { buildCabinet, cabinetFootprint, cabinetLayout } from './cabinet.js';
 
 const WOOD = '#a98459';
 const DARK_WOOD = '#5a4334';
@@ -49,6 +52,9 @@ const roundMm = (v) => Math.round(v * 1000) / 1000;
 /** The depth a piece is built with: the plan's value clamped to its catalogue range, else the
  *  catalogue default. Returns undefined for pieces that do not take a depth. */
 export function depthOf(item = {}) {
+  // house3d CABINET: the family decides the depth (a wall unit is 0.35 m, a wardrobe 0.6 m), so it
+  // is not in the fixed FURNITURE_DEPTH table; the layout clamps it to the cabinet range.
+  if (item.type === 'cabinet') return cabinetLayout(item).depth;
   const spec = FURNITURE_DEPTH[item.type];
   if (!spec) return undefined;
   const v = Number(item.depth);
@@ -641,6 +647,10 @@ const builders = {
     }
     return g;
   },
+
+  // house3d CABINET: a parametric cabinet (docs/CABINET.zh-CN.md). Its family, size and front
+  // modules come from one item; see three/cabinet.js for the layout and the build.
+  cabinet: buildCabinet,
 };
 
 export const FURNITURE_TYPES = Object.keys(builders);
@@ -674,6 +684,8 @@ export function footprint(item) {
     case 'wardrobe': return [w || 1.6, d];
     case 'bookshelf': return [w || 1, d];
     case 'stairs': return [w || 1, d];
+    // house3d CABINET: the family defaults and the module strip decide both numbers.
+    case 'cabinet': return cabinetFootprint(item);
     default: return [0.6, 0.6];
   }
 }

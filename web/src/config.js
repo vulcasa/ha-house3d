@@ -3,6 +3,9 @@ import { tr, t } from './i18n.js';
 // house3d B3/B9: the furniture depth catalogue and the kitchen parameters live with the 3D builders,
 // so normalize(), the plan surfaces and the inspector all use the same defaults and ranges.
 import { FURNITURE_DEPTH, KITCHEN_SPEC, COOKTOPS, SINKS, kitchenOf, depthOf } from './three/furniture.js';
+// house3d CABINET (docs/CABINET.zh-CN.md): the same pure layout the 3D builder draws, for the
+// countertop surfaces small devices stand on and for the warnings normalize() reports.
+import { cabinetLayout, cabinetSurfaceTop, cabinetIssues } from './three/cabinet.js';
 // house3d (HACS): the demo plan travels inside the JavaScript bundle. A HACS frontend install
 // downloads only house3d.js, so there is no plans/demo.json next to it; the first launch must
 // not depend on a fetch that would 404. The normal build imports the same file, so all builds
@@ -49,6 +52,8 @@ const SURFACE_TOP = {
   coffeeTable: 0.4, tv: 0.46, tvStand: 0.46, nightstand: 0.5, sideboard: 0.76, desk: 0.76, diningSet: 0.76,
   dresser: 0.84, vanity: 0.86, kitchen: (f) => kitchenOf(f).counterHeight, island: 0.93, fridge: 1.92,
   bookshelf: (f) => f.height ?? 1.8, wardrobe: (f) => f.height ?? 2.1,
+  // house3d CABINET: only a base / sideboard / vanity is a worktop; a wardrobe or wall unit is not.
+  cabinet: (f) => cabinetSurfaceTop(f),
 };
 // B3/B9: the default top sizes; a piece with a `depth` uses that instead (the builder draws to it).
 const SURFACE_SIZE = { coffeeTable: 0.58, tv: 0.4, tvStand: 0.4, nightstand: 0.4, sideboard: 0.42, desk: 0.65, diningSet: 0.95,
@@ -66,7 +71,8 @@ export function surfaceUnder([px, pz], furniture = [], level = null, raiseOf = n
   let best = null;
   for (const f of furniture) {
     if (!(f.type in SURFACE_TOP) || !Array.isArray(f.pos) || (level && f.level && f.level !== level)) continue;
-    const w = (f.width ?? SURFACE_W[f.type]) + 0.04;
+    // house3d CABINET: a family default may be the only width/depth on the item.
+    const w = (f.width ?? (f.type === 'cabinet' ? cabinetLayout(f).width : SURFACE_W[f.type])) + 0.04;
     const d = (depthOf(f) ?? SURFACE_SIZE[f.type]) + 0.04;
     const t = ((f.rot || 0) * Math.PI) / 180;
     const dx = px - f.pos[0];
@@ -75,6 +81,7 @@ export function surfaceUnder([px, pz], furniture = [], level = null, raiseOf = n
     const lz = dx * Math.sin(t) + dz * Math.cos(t);
     if (Math.abs(lx) > w / 2 || Math.abs(lz) > d / 2) continue;
     const base = typeof SURFACE_TOP[f.type] === 'function' ? SURFACE_TOP[f.type](f) : SURFACE_TOP[f.type];
+    if (base == null) continue; // house3d CABINET: a wardrobe / wall unit is not a surface
     const top = base + (raiseOf ? raiseOf(f) : (Number.isFinite(f.y) ? f.y : 0));
     if (!best || top > best.top) best = { type: f.type, top };
   }
@@ -220,6 +227,16 @@ const WARNING_TEXT = {
   kitchenCooktopInvalid: 'Kitchen "{name}" has an unknown cooktop "{value}"; using an induction hob.',
   kitchenSinkInvalid: 'Kitchen "{name}" has an unknown sink "{value}"; using a single basin.',
   kitchenBacksplashInvalid: 'Kitchen "{name}": "backsplash" must be true or false; leaving it off.',
+  // house3d CABINET (docs/CABINET.zh-CN.md): reading is lenient, saving keeps every value as typed.
+  unknownCabinetFamily: 'Cabinet "{name}" has an unknown family "{family}"; drawing it as a wardrobe.',
+  cabinetFieldInvalid: 'Cabinet "{name}": {field} ({value} m) is out of range; using {used} m.',
+  cabinetTopInvalid: 'Cabinet "{name}": "top" must be a colour like "#3a3d42" or false; using the family default.',
+  cabinetHandleInvalid: 'Cabinet "{name}": "handle" must be bar, knob or none; using a bar handle.',
+  cabinetModulesInvalid: 'Cabinet "{name}": "modules" must be a list of door, drawer and open slices; using the family default front.',
+  cabinetModuleLimit: 'Cabinet "{name}" has more than {max} modules; showing the first {max}.',
+  cabinetModuleInvalid: 'Cabinet "{name}": module {n} has an unknown kind "{kind}"; drawing it as a door.',
+  cabinetModuleWidthInvalid: 'Cabinet "{name}": module {n} has an invalid width; the front splits evenly.',
+  cabinetModuleCountInvalid: 'Cabinet "{name}": module {n} has an invalid {field} value ({value}); using {used}.',
 };
 export function warningText(warning) {
   const key = WARNING_TEXT[warning?.code];
@@ -591,6 +608,16 @@ export function normalize(raw) {
         warn('kitchenBacksplashInvalid', { name });
       }
       Object.assign(item, kitchenOf(f));
+    }
+    // house3d CABINET: validate and warn, never rewrite the plan's own values. The builder clamps
+    // every number and falls back per family, so a hand-written or AI-written cabinet still draws.
+    if (f.type === 'cabinet') {
+      const name = f.name || f.id || f.type;
+      for (const issue of cabinetIssues(f)) {
+        const vars = { ...issue.vars };
+        if (vars.field) vars.field = tr(vars.field);
+        warn(issue.code, { name, ...vars });
+      }
     }
     return item;
   });

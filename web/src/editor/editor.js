@@ -6,6 +6,8 @@ import editorCss from './editor.css?inline';
 import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES, clampFloorRaise, LAUNDRY_TYPES, LAUNDRY_HEIGHT } from '../config.js';
 import { createWorld } from '../three/world.js';
 import { FURNITURE_TYPES, WALL_FURNITURE, footprint, depthLimits, KITCHEN_SPEC, COOKTOPS, SINKS } from '../three/furniture.js';
+// house3d CABINET (docs/CABINET.zh-CN.md): one logical block, see the CABINET section below.
+import { CABINET_FAMILIES, CABINET_KINDS, CABINET_LIMITS, cabinetFamily, cabinetLayout, cabinetModules, cabinetDefaultItem } from '../three/cabinet.js';
 import { h, clamp } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { tr, t as tf } from '../i18n.js';
@@ -41,6 +43,7 @@ const TYPE_LABEL = {
   diningSet: 'Dining set', island: 'Kitchen island', kitchen: 'Kitchen counter', bed: 'Bed', nightstand: 'Nightstand',
   dresser: 'Dresser', plant: 'Plant', vanity: 'Vanity', bathtub: 'Bathtub', toilet: 'Toilet', desk: 'Desk',
   wardrobe: 'Wardrobe', bookshelf: 'Bookshelf', stairs: 'Stairs', rug: 'Rug',
+  cabinet: 'Custom cabinet',
   showerHead: 'Shower head', showerGlass: 'Shower glass door',
 };
 const WALL_LABEL = { north: 'North', south: 'South', east: 'East', west: 'West' };
@@ -123,6 +126,27 @@ function showerGlassMarks(w) {
     sv('circle', { cx: w / 2 - 0.07, cy: 0, r: 0.03, fill: 'rgba(255, 255, 255, 0.55)', stroke: 'none', 'pointer-events': 'none' }),
     sv('circle', { cx: -w / 2 + 0.025, cy: 0, r: 0.022, fill: 'rgba(255, 255, 255, 0.45)', stroke: 'none', 'pointer-events': 'none' }),
   ];
+}
+// house3d CABINET: the module strip on the plan. Dividers between the front slices; an open niche
+// gets a lighter band (drawers are not drawn at plan scale). Local metres, like the rect above.
+function cabinetMarks(item) {
+  const L = cabinetLayout(item);
+  const out = [];
+  for (const m of L.modules) {
+    if (m.kind !== 'open') continue;
+    out.push(sv('rect', {
+      x: m.x0 - L.width / 2 + 0.012, y: -L.depth / 2 + 0.012,
+      width: Math.max(0.01, m.w - 0.024), height: Math.max(0.01, L.depth - 0.024),
+      fill: 'rgba(255, 255, 255, 0.11)', stroke: 'none', 'pointer-events': 'none',
+    }));
+  }
+  for (const m of L.modules.slice(1)) {
+    out.push(sv('line', {
+      x1: m.x0 - L.width / 2, y1: -L.depth / 2, x2: m.x0 - L.width / 2, y2: L.depth / 2,
+      stroke: 'rgba(255, 255, 255, 0.28)', 'stroke-width': 0.018, 'pointer-events': 'none',
+    }));
+  }
+  return out;
 }
 
 // The outline of a union of rectangles [x, z, w, d]: every edge piece not shared with another
@@ -990,6 +1014,7 @@ export async function bootEditor(root, options = {}) {
       ['door', 'opening', 'Door', () => add('opening', { type: 'door' })],
       ['window', 'window', 'Window', () => add('opening', { type: 'window' })],
       ['stairs', 'stairs', 'Stairs', () => add('furniture', { type: 'stairs' })],
+      ['cabinet', 'box', 'Custom cabinet', () => add('furniture', { type: 'cabinet' })],
       ['furniture', 'furniture', 'Furniture', () => add('furniture')],
     ];
   }
@@ -1019,7 +1044,7 @@ export async function bootEditor(root, options = {}) {
   // snapping set: a wardrobe or a TV stand is expected to touch its wall, it just is not snapped
   // there by the mouse).
   const PLAN_WALL_MOUNTED = new Set(['tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard',
-    'vanity', 'toilet', 'showerHead']);
+    'vanity', 'toilet', 'showerHead', 'cabinet']);
 
   let placementList = [];
   let placementBad = new Set();
@@ -1203,6 +1228,16 @@ export async function bootEditor(root, options = {}) {
         const a = items[i];
         const b = items[j];
         if (a.f.type === 'rug' || b.f.type === 'rug') continue;
+        // A wall unit above a base run shares the footprint but not the space: only flag pieces
+        // whose vertical spans actually meet (same idea as check_plan.py's cabinet exception).
+        const span = (f) => {
+          const y = Number(f.y) || 0;
+          const h = Number(f.height) || (f.type === 'cabinet' ? 2.2 : 1.0);
+          return [y, y + h];
+        };
+        const [a0, a1] = span(a.f);
+        const [b0, b1] = span(b.f);
+        if (a1 <= b0 + 1e-3 || b1 <= a0 + 1e-3) continue;
         const depth = penetration(a.poly, b.poly);
         if (depth <= OVERLAP_EPS) continue;
         const msg = tf('{name} and {other} overlap by {depth} m', { name: a.name, other: b.name, depth: fix(depth) });
@@ -1571,8 +1606,15 @@ export async function bootEditor(root, options = {}) {
       if (!room) return toast('Add a room first', true);
       list.push({ id: uniqueId(`${room.id}.ac`), name: tf('{room} AC', { room: room.name }), room: room.id, wall: 'north', pos: [center[0], room.rect[1]], y: 2.2 });
     } else if (kind === 'furniture') {
-      const piece = stamp(type === 'stairs' ? { type, pos: center, rot: 0, width: 1, depth: 2.8 } : { type: type || 'sofa', pos: center, rot: 0 });
-      if (WALL_FURNITURE.includes(piece.type)) snapFurnitureToWall(piece, center);
+      // house3d CABINET: a new cabinet gets the last used family's explicit defaults, so the panel
+      // and the plan agree from the first frame; a hand-written plan may still omit the fields.
+      const piece = stamp(type === 'stairs' ? { type, pos: center, rot: 0, width: 1, depth: 2.8 }
+        : type === 'cabinet' ? { ...newCabinetItem(), pos: center, rot: 0 }
+          : { type: type || 'sofa', pos: center, rot: 0 });
+      if (WALL_FURNITURE.includes(piece.type) || piece.type === 'cabinet') {
+        snapFurnitureToWall(piece, center);
+        if (piece.type === 'cabinet') joinCabinetRun(piece);
+      }
       list.push(piece);
     } else if (kind === 'opening') {
       if (!room) return toast('Add a room first', true);
@@ -2000,7 +2042,10 @@ export async function bootEditor(root, options = {}) {
         bad ? sv('title', {}, placementMsg.get(`furniture:${i}`) || '') : null,
         sv('rect', { x: -w / 2, y: -d / 2, width: w, height: d, rx: stairs ? 0.02 : 0.06 }),
         ...(stairs ? stairsMarks(w, d, 'p-stairs')
-          : f.type === 'showerHead' ? showerHeadMarks(w, d)
+          : f.type === 'cabinet' ? [...cabinetMarks(f),
+            // the same front tick as the other furniture, drawn after the dividers
+            sv('path', { d: `M${-w / 4} ${d / 2}H${w / 4}`, class: 'front' })]
+            : f.type === 'showerHead' ? showerHeadMarks(w, d)
             : f.type === 'showerGlass' ? showerGlassMarks(w)
               // a tick marks the front of the piece
               : [sv('path', { d: `M${-w / 4} ${d / 2}H${w / 4}`, class: 'front' })]));
@@ -2696,8 +2741,9 @@ export async function bootEditor(root, options = {}) {
       snapAC(doc.acs[drag.index], [px, pz]);
     } else {
       const item = doc[KEYS[drag.kind]][drag.index];
-      if (drag.kind === 'furniture' && !free && WALL_FURNITURE.includes(item.type)) {
+      if (drag.kind === 'furniture' && !free && (WALL_FURNITURE.includes(item.type) || item.type === 'cabinet')) {
         snapFurnitureToWall(item, [px, pz]); // it slides along the nearest wall and faces the room
+        if (item.type === 'cabinet') joinCabinetRun(item); // and butts up against the run beside it
       } else if (drag.kind === 'light' && item.type === 'curtain') {
         snapCurtain(item, [fix(drag.pos[0] + dx), fix(drag.pos[1] + dz)]);
       } else {
@@ -2982,6 +3028,303 @@ export async function bootEditor(root, options = {}) {
         get: () => item.critical === true, set: (on) => { if (on) item.critical = true; else delete item.critical; }, event: 'change',
       }),
       h('p.note', 'Asking: tapping it (tile, 3D or its sheet) shows a confirmation first; bulk actions never ask. Critical (a fridge, a server): bulk actions leave it alone, so it only ever changes when you switch it on purpose.'));
+  }
+
+  /* ---------- house3d CABINET (docs/CABINET.zh-CN.md) ---------- */
+  // One self-contained inspector block for the parametric cabinet: family, sizes, plinth, worktop,
+  // door/carcass colours, handle and the front module strip. It edits only the documented plan item
+  // and relies on the existing touch()/snapshot() path, so the live 3D preview and undo work with no
+  // second renderer. The rest of the furniture inspector is untouched apart from the one call above.
+  const CAB_PREF_KEY = 'house3d.cabinetFamily';
+  const CAB_FAMILY_KEYS = Object.keys(CABINET_FAMILIES);
+  const cabStrip = { display: 'flex', gap: '8px', overflowX: 'auto', padding: '2px 0 8px', scrollbarWidth: 'thin' };
+  const cabCard = { flex: '0 0 auto', width: '140px', padding: '7px', border: '1px solid rgba(255, 255, 255, 0.12)', borderRadius: '12px', background: 'rgba(255, 255, 255, 0.045)' };
+  const cabRow = { display: 'flex', alignItems: 'center', gap: '5px' };
+  const cabSelect = { flex: '1', minWidth: '0', height: '32px', padding: '0 4px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.14)', fontSize: '12.5px' };
+  const cabNum = { flex: '1', minWidth: '0', height: '32px', padding: '0 6px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.14)', fontSize: '12.5px' };
+  const cabUnit = { flex: 'none', fontSize: '10.5px', color: 'var(--faint)' };
+  const cabSwatch = { width: '100%', height: '32px', padding: '2px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.14)', background: 'transparent' };
+
+  function cabinetPreferredFamily() {
+    try {
+      const saved = localStorage.getItem(CAB_PREF_KEY);
+      return CABINET_FAMILIES[saved] ? saved : 'wardrobe';
+    } catch { return 'wardrobe'; }
+  }
+
+  // "Add a cabinet" uses the last family the user worked with (a UI preference, never stored in the
+  // plan); the item itself carries explicit defaults so the panel and the plan agree from frame one.
+  function newCabinetItem() {
+    return { type: 'cabinet', ...cabinetDefaultItem(cabinetPreferredFamily()) };
+  }
+
+  // The stored module strip as a plain, writable list (widths only where the plan has them).
+  function cabinetRawModules(item) {
+    return cabinetModules(item).map((m) => {
+      const out = { kind: m.kind };
+      if (m.w != null) out.w = Math.round(m.w * 1000) / 1000;
+      if (m.kind === 'drawer') out.n = m.n;
+      if (m.kind === 'open') out.shelves = m.shelves;
+      return out;
+    });
+  }
+
+  function setCabinetModules(item, list) {
+    item.modules = list.length ? list.slice(0, 12) : [{ kind: 'door' }];
+  }
+
+  // Depth grows towards the room, not into the wall: keep the back where it was, so a fitted
+  // cabinet does not float when its depth (or its family's default depth) changes.
+  function cabinetKeepBack(item, beforeDepth) {
+    if (!Array.isArray(item.pos)) return;
+    const delta = cabinetLayout(item).depth - beforeDepth;
+    if (Math.abs(delta) < 1e-9) return;
+    const r = ((item.rot || 0) * Math.PI) / 180;
+    item.pos[0] = fix(item.pos[0] + Math.sin(r) * delta / 2);
+    item.pos[1] = fix(item.pos[1] + Math.cos(r) * delta / 2);
+  }
+
+  // Butts a dragged cabinet up against the run beside it on the same wall (the report's "整排对齐":
+  // independent items, joined by snapping, not a group object). Only a side gap under 8 cm snaps.
+  function joinCabinetRun(item) {
+    if (!Array.isArray(item.pos)) return;
+    const v = ((item.rot || 0) % 360 + 360) % 360;
+    if (![0, 90, 180, 270].includes(v)) return;
+    const along = v === 0 || v === 180 ? 0 : 1;
+    const across = 1 - along;
+    const [w, depth] = footprint(item);
+    let best = Infinity;
+    let shift = 0;
+    for (const other of doc.furniture) {
+      if (other === item || other.type !== 'cabinet' || !Array.isArray(other.pos)) continue;
+      if ((other.level ?? level) !== (item.level ?? level)) continue;
+      if ((((other.rot || 0) % 360 + 360) % 360) !== v) continue;
+      const [ow, od] = footprint(other);
+      if (Math.abs(od - depth) > 0.02) continue;         // a shallower / deeper piece is another run
+      if (Math.abs(other.pos[across] - item.pos[across]) > 0.02) continue;
+      // This item left of the other one, or right of it; -1e-6 tolerates touching cabinets.
+      const after = other.pos[along] - ow / 2 - (item.pos[along] + w / 2);
+      const before = item.pos[along] - w / 2 - (other.pos[along] + ow / 2);
+      if (after >= -1e-6 && after < 0.08 && after < best) { best = after; shift = after; }
+      if (before >= -1e-6 && before < 0.08 && before < best) { best = before; shift = -before; }
+    }
+    if (best < Infinity) item.pos[along] = fix(item.pos[along] + shift);
+  }
+
+  // The family chips, sizes, module strip, colours and handle. Returns the three sections so
+  // renderInspector's nodes.flat(2) draws them in place.
+  function cabinetSection(item) {
+    const fam = cabinetFamily(item);
+    const L = cabinetLayout(item);
+
+    const chips = h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', paddingBottom: '4px' } },
+      CAB_FAMILY_KEYS.map((key) => {
+        const active = key === fam;
+        return h('button.btn', {
+          type: 'button',
+          'aria-pressed': String(active),
+          style: {
+            flex: '0 0 auto', height: '34px', padding: '0 12px',
+            ...(active ? { background: 'rgba(70, 130, 255, 0.28)', borderColor: 'rgba(120, 175, 255, 0.55)', color: '#fff' } : {}),
+          },
+          onclick: () => {
+            if (key === cabinetFamily(item)) return;
+            snapshot(`cabinetFamily${sel.index}`);
+            // The family switches the sizes, plinth, worktop and front to its defaults; colours and
+            // the handle stay, so a finished look can be carried to another family.
+            const beforeDepth = cabinetLayout(item).depth;
+            if (key !== 'wall') delete item.y;
+            Object.assign(item, cabinetDefaultItem(key));
+            delete item.top;
+            cabinetKeepBack(item, beforeDepth);
+            try { localStorage.setItem(CAB_PREF_KEY, key); } catch { /* private mode */ }
+            touch();
+          },
+        }, tr(CABINET_FAMILIES[key].label));
+      }));
+
+    const sizeField = (key, label) => {
+      const spec = CABINET_LIMITS[key];
+      const input = number(spec.step);
+      input.min = spec.min;
+      input.max = spec.max;
+      input.placeholder = String(CABINET_FAMILIES[fam][key]);
+      return bind(label, input, {
+        get: () => item[key] ?? '',
+        set: (v) => {
+          const before = key === 'depth' ? cabinetLayout(item).depth : 0;
+          if (v === '' || v == null) delete item[key];
+          else item[key] = v;
+          if (key === 'depth') cabinetKeepBack(item, before);
+        },
+        parse: optNum,
+      });
+    };
+
+    const cardFor = (m, i) => {
+      const kindSelect = h('select', { style: cabSelect, 'aria-label': tf('Module {n} kind', { n: i + 1 }) },
+        [['door', 'Door'], ['drawer', 'Drawer'], ['open', 'Open niche']].map(([value, label]) => h('option', { value }, tr(label))));
+      kindSelect.value = m.kind;
+      kindSelect.addEventListener('change', () => {
+        const list = cabinetRawModules(item);
+        const target = list[i];
+        if (!target) return;
+        target.kind = CABINET_KINDS.includes(kindSelect.value) ? kindSelect.value : 'door';
+        if (target.kind === 'drawer') target.n = target.n || 3;
+        else delete target.n;
+        if (target.kind === 'open') target.shelves = target.shelves ?? 2;
+        else delete target.shelves;
+        snapshot(`cabinetModuleKind${sel.index}`);
+        setCabinetModules(item, list);
+        touch();
+      });
+
+      const remove = h('button.btn', {
+        type: 'button',
+        title: 'Remove module',
+        'aria-label': tf('Remove module {n}', { n: i + 1 }),
+        disabled: L.modules.length <= 1,
+        style: { height: '32px', width: '32px', flex: 'none', padding: '0', display: 'grid', placeItems: 'center' },
+        onclick: () => {
+          const list = cabinetRawModules(item);
+          if (list.length <= 1) return;
+          list.splice(i, 1);
+          snapshot(`cabinetModuleRemove${sel.index}`);
+          setCabinetModules(item, list);
+          touch();
+        },
+      }, icon('close', 13, 2.4));
+
+      const widthInput = h('input', {
+        type: 'number', min: '0.05', step: '0.05', inputmode: 'decimal',
+        title: tf('Module width'), style: cabNum,
+      });
+      widthInput.value = String(Math.round(m.w * 1000) / 1000);
+      widthInput.addEventListener('input', () => {
+        if (widthInput.validity?.badInput) return;
+        const only = Number(widthInput.value);
+        if (!Number.isFinite(only) || only <= 0) return;
+        const list = cabinetRawModules(item);
+        // Assigning one width must not silently keep the others implicit: materialise the current
+        // layout's widths, then set this one, so the strip becomes weighted as documented.
+        const now = cabinetLayout(item);
+        now.modules.forEach((mm, k) => { if (list[k]) list[k].w = Math.round(mm.w * 1000) / 1000; });
+        list[i].w = Math.min(10, only);
+        snapshot(`cabinetModuleWidth${sel.index}`);
+        setCabinetModules(item, list);
+        touch({ inspector: false });
+      });
+      widthInput.addEventListener('change', () => touch());
+
+      const countLabel = m.kind === 'drawer' ? 'Drawers' : 'Shelves';
+      const countInput = m.kind === 'door' ? null : h('input', {
+        type: 'number', min: m.kind === 'drawer' ? '1' : '0', max: '4', step: '1', inputmode: 'numeric',
+        title: tr(countLabel), style: cabNum,
+      });
+      if (countInput) {
+        countInput.value = String(m.kind === 'drawer' ? m.n : m.shelves);
+        countInput.addEventListener('input', () => {
+          const v = Number(countInput.value);
+          const lo = m.kind === 'drawer' ? 1 : 0;
+          if (!Number.isInteger(v) || v < lo || v > 4) return;
+          const list = cabinetRawModules(item);
+          if (!list[i]) return;
+          if (m.kind === 'drawer') list[i].n = v;
+          else list[i].shelves = v;
+          snapshot(`cabinetModuleCount${sel.index}`);
+          setCabinetModules(item, list);
+          touch({ inspector: false });
+        });
+        countInput.addEventListener('change', () => touch());
+      }
+
+      return h('div', { style: cabCard },
+        h('div', { style: cabRow }, kindSelect, remove),
+        h('div', { style: { ...cabRow, marginTop: '6px' } }, widthInput, h('span', { style: cabUnit }, 'm')),
+        countInput ? h('div', { style: { ...cabRow, marginTop: '5px' } },
+          h('span', { style: cabUnit }, tr(countLabel)), countInput) : null);
+    };
+
+    const addModule = (kind, label) => h('button.btn', {
+      type: 'button',
+      disabled: L.modules.length >= 12,
+      style: { flex: '0 0 auto', height: '34px', padding: '0 10px' },
+      onclick: () => {
+        const list = cabinetRawModules(item);
+        if (list.length >= 12) return;
+        const now = cabinetLayout(item);
+        const extra = kind === 'drawer' ? { n: 3 } : kind === 'open' ? { shelves: 2 } : {};
+        if (now.weighted && now.modules.length) {
+          // A weighted strip needs a weight for the new slice too: the current average width.
+          const avg = now.modules.reduce((sum, mm) => sum + mm.w, 0) / now.modules.length;
+          list.push({ kind, w: Math.max(0.05, Math.round(avg * 1000) / 1000), ...extra });
+        } else list.push({ kind, ...extra });
+        snapshot(`cabinetModuleAdd${sel.index}`);
+        setCabinetModules(item, list);
+        touch();
+      },
+    }, `+ ${tr(label)}`);
+
+    const equal = h('button.btn', {
+      type: 'button',
+      style: { flex: '0 0 auto', height: '34px', padding: '0 12px' },
+      onclick: () => {
+        const list = cabinetRawModules(item);
+        for (const m of list) delete m.w;
+        snapshot(`cabinetModuleEqual${sel.index}`);
+        setCabinetModules(item, list);
+        touch();
+      },
+    }, tr('Equal widths'));
+
+    const colorField = (label, get, set) => {
+      const input = h('input', { type: 'color', style: cabSwatch });
+      input.value = get();
+      input.addEventListener('input', () => {
+        snapshot(`cabinetColour${sel.index}`);
+        set(input.value);
+        touch({ inspector: false });
+      });
+      input.addEventListener('change', () => touch());
+      return h('label.field', h('span', label), input);
+    };
+
+    const hasTop = L.top > 0.005;
+    const topBox = bind('Worktop', h('input', { type: 'checkbox' }), {
+      get: () => hasTop,
+      set: (on) => {
+        if (!on) { item.top = false; return; }
+        if (item.top === false) delete item.top;
+        // A family without a default worktop needs an explicit colour to get one.
+        if (cabinetLayout(item).top <= 0.005) item.top = '#3a3d42';
+      },
+      event: 'change',
+    });
+
+    return [
+      section('Cabinet',
+        chips,
+        row(sizeField('width', 'Width, m'), sizeField('depth', 'Depth, m')),
+        row(sizeField('height', 'Height, m'), sizeField('plinth', 'Plinth, m')),
+        h('p.note', 'Height includes the plinth and the worktop. Values are clamped to the cabinet range (width 0.3–3.6 m, depth 0.2–0.9 m, height 0.3–2.6 m, plinth 0–0.3 m); the plan keeps what you type and the preview shows the clamped piece.')),
+      section('Front modules',
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
+          h('span', { style: { fontSize: '11.5px', color: 'var(--faint)' } }, tr('Left to right')),
+          h('span', { style: { fontSize: '11.5px', color: 'var(--faint)' } }, tf('{n} of {max}', { n: L.modules.length, max: 12 }))),
+        h('div', { style: cabStrip }, L.modules.map(cardFor)),
+        h('div', { style: { display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' } },
+          addModule('door', 'Door'), addModule('drawer', 'Drawer'), addModule('open', 'Open niche'), equal),
+        h('p.note', 'A door is one front; a drawer slice holds 1–4 drawers; an open slice is a niche with shelves. The slices split the width evenly until you type a width into one: then all slices carry a width and changing the cabinet width re-flows them in proportion. Equal widths clears them again.')),
+      section('Colours and handles',
+        row(colorField('Door colour', () => L.front, (v) => { item.color = v; }),
+          colorField('Carcass colour', () => L.body, (v) => { item.body = v; })),
+        row(topBox, hasTop ? colorField('Worktop colour', () => L.worktop, (v) => { item.top = v; }) : null),
+        bind('Handle', choice([['bar', 'Bar'], ['knob', 'Knob'], ['none', 'None']]), {
+          get: () => L.handle,
+          set: (v) => { if (v === 'bar') delete item.handle; else item.handle = v; },
+          event: 'change',
+        })),
+    ];
   }
 
   function renderInspector() {
@@ -3289,7 +3632,8 @@ export async function bootEditor(root, options = {}) {
       const kitchenNumber = (key, label) => bind(label, numberRange(KITCHEN_SPEC[key].min, KITCHEN_SPEC[key].max), {
         ...optional(item, key), parse: optNum,
       });
-      head(typeLabel(item.type), stairs ? 'Up to the floor above' : wall ? 'Wall-mounted' : glass ? 'Freestanding screen' : 'Decoration only', true);
+      head(typeLabel(item.type), stairs ? 'Up to the floor above' : item.type === 'cabinet' ? 'Fitted storage'
+        : wall ? 'Wall-mounted' : glass ? 'Freestanding screen' : 'Decoration only', true);
       nodes.push(section('Furniture',
         bind('Type', choice(FURNITURE_TYPES.map((t) => [t, typeLabel(t)])), {
           get: () => item.type,
@@ -3305,15 +3649,17 @@ export async function bootEditor(root, options = {}) {
         }),
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
         row(
-          bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum }),
+          // house3d CABINET: the cabinet section owns width, depth and height (family defaults).
+          item.type === 'cabinet' ? null : bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum }),
           depthSpec ? bind(stairs ? 'Length, m' : 'Depth, m', depthInput, { ...optional(item, 'depth'), parse: optNum }) : null),
         row(
           bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum }),
           wall ? bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum })
-            : stairs ? null
-              : glass ? row(bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum }),
-                bind('Colour (hex, optional)', text(), optional(item, 'color')))
-                : bind('Colour (hex, optional)', text(), optional(item, 'color'))),
+            : item.type === 'cabinet' ? null
+              : stairs ? null
+                : glass ? row(bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum }),
+                  bind('Colour (hex, optional)', text(), optional(item, 'color')))
+                  : bind('Colour (hex, optional)', text(), optional(item, 'color'))),
         h('div.fields',
           h('button.btn', { onclick: () => rotate(90) }, icon('rotateCw', 14, 2.2), 'Turn 90°'),
           h('button.btn', { onclick: duplicate }, icon('duplicate', 14, 2.2), 'Duplicate')),
@@ -3352,6 +3698,8 @@ export async function bootEditor(root, options = {}) {
           h('p.note', 'Defaults reproduce the fixed kitchen: a 0.90 m worktop, 4 cm thick with a 2 cm overhang, an induction hob and a single basin. Depth is the worktop depth; the base run is 2 cm shallower.')));
       }
 
+      // house3d CABINET: one call site; the panel itself is the CABINET block further down.
+      if (item.type === 'cabinet') nodes.push(cabinetSection(item));
       nodes.push(copySection('furniture', sel.index));
     } else if (kind === 'opening') {
       head(openingLabel(item.type || 'door'), 'A gap or a window in a wall', true);
