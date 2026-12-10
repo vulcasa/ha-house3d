@@ -91,12 +91,36 @@ def base_of(url):
 
 
 parser = argparse.ArgumentParser(description="Create/update a Home Assistant dashboard resource.")
-parser.add_argument("url", help="Resource URL, e.g. /local/community/ha-house3d/house3d.js?v=abc")
+parser.add_argument("url", nargs="?", help="Resource URL, e.g. /local/community/ha-house3d/house3d.js?v=abc")
+parser.add_argument("--list", action="store_true", help="List the dashboard resources and exit.")
+parser.add_argument("--delete", metavar="PATH", help="Delete the resource at this URL (query ignored).")
 parser.add_argument("--replace", metavar="PATH",
                     help="Update the resource at this URL (query ignored) instead of creating another one.")
 parser.add_argument("--dry-run", action="store_true", help="Print what would change; write nothing.")
 args = parser.parse_args()
 
+if args.list or args.delete:
+    if not TOKEN:
+        sys.exit("Set HASS_TOKEN (a long-lived access token) and HASS_URL.")
+    w = WS()
+    listing = w.call({"type": "lovelace/resources/list"})
+    rows = listing.get("result", [])
+    if args.list:
+        for r in rows:
+            print(f"{r.get('id')}\t{r.get('type')}\t{r.get('url')}")
+        sys.exit(0)
+    want = base_of(args.delete)
+    existing = next((r for r in rows if base_of(r.get("url", "")) == want), None)
+    if not existing:
+        sys.exit(f"no resource at {args.delete}")
+    r = w.call({"type": "lovelace/resources/delete", "resource_id": existing["id"]})
+    if not r.get("success"):
+        raise SystemExit(r.get("error") or "deleting the resource failed")
+    print(f"deleted the module: {existing.get('url')}")
+    sys.exit(0)
+
+if not args.url:
+    parser.error("url is required unless --list/--delete is used")
 target = args.url
 look_for = base_of(args.replace or target)
 if not target.startswith(("/local/", "/hacsfiles/", "http://", "https://")):
