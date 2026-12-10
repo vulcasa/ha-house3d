@@ -42,7 +42,7 @@ open/close and the position slider call `cover.open_cover`, `cover.close_cover` 
 | `ySnap: false` | small devices | Don't sit on the furniture underneath (soundbars, table lamps, speakers do by default). |
 | `type: "thermostat"` | ac | A wall screen instead of a split AC. |
 | `type: "showerHead"` | furniture | A wall-mounted shower: riser, mixer and a round head on an arm. `width` is the head's diameter (0.12–0.6 m, default 0.3), `height` the height of the head above the floor (default 2.0). It snaps to a wall and faces into the room. |
-| `type: "showerGlass"` | furniture | A glass shower door: a framed, transparent leaf with a hinge and a handle. `width` × `height` are the leaf's real size (default 0.9 × 2.0 m). It snaps to a wall and faces into the room; the glass never hides the room behind it. |
+| `type: "showerGlass"` | furniture | A glass shower door: a framed, transparent leaf with a hinge and a handle. `width` × `height` are the leaf's real size (default 0.9 × 2.0 m). It is **freestanding**: place it anywhere on the floor (e.g. as a screen between the shower and the room) and turn it freely — it does not snap to a wall. Only the shower head is wall-mounted. The glass never hides the room behind it. |
 | `depth` | furniture | Depth in metres of every piece with a rectangular body (`sofa`, `armchair`, `coffeeTable`, `tv`, `tvStand`, `sideboard`, `diningSet`, `island`, `kitchen`, `fridge`, `bed`, `nightstand`, `dresser`, `vanity`, `bathtub`, `toilet`, `showerGlass`, `desk`, `wardrobe`, `bookshelf`, `stairs`). Missing = the catalogue depth, so old plans look unchanged. `normalize()` clamps it to the type's range with a warning; the editor shows the same range next to Width. A rug uses `size`, a plant's leaves are organic, and a shower head's reach comes from its head width. |
 | `uppers: false` | kitchen | Leave out the wall/upper cabinets: only the base run and worktop. `upper` (the first kitchen release's name) is still read when `uppers` is absent. Default `true`. |
 | `counterHeight` | kitchen | Worktop top height in metres, 0.85–1.0 (default 0.9). |
@@ -97,3 +97,10 @@ the editor's **Kitchen** section edits them. The plan footprint stays the base r
 
 `tools/check_plan.py <plan.json>` checks a plan for furniture through walls, overlaps, blocked doors,
 seating that doesn't face the room, wall plates hidden behind furniture and more.
+
+The editor runs a cheap subset of the same geometry on the floor being edited, after adding,
+dragging or changing an item: furniture overlapping furniture (rugs are ignored), a piece outside
+its room or through / too close to a wall, a piece in a door's clearance (or in front of a window)
+and invalid `stackedOn` laundry. Offending pieces are highlighted and the status line names the
+reason; the hint never blocks “Save & apply”. Whole-plan rules (facing, reachability, wall plates,
+openings on a wall) stay in `check_plan.py`.
