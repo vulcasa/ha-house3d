@@ -236,6 +236,7 @@ const WARNING_TEXT = {
   cabinetModuleLimit: 'Cabinet "{name}" has more than {max} modules; showing the first {max}.',
   cabinetModuleInvalid: 'Cabinet "{name}": module {n} has an unknown kind "{kind}"; drawing it as a door.',
   cabinetModuleWidthInvalid: 'Cabinet "{name}": module {n} has an invalid width; the front splits evenly.',
+  cabinetModuleCountInvalid: 'Cabinet "{name}": module {n} has an invalid {field} value ({value}); using {used}.',
 };
 export function warningText(warning) {
   const key = WARNING_TEXT[warning?.code];

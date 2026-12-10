@@ -206,6 +206,22 @@ export function cabinetIssues(item = {}) {
         if (o.w != null && !(Number.isFinite(Number(o.w)) && Number(o.w) > 0)) {
           out.push({ code: 'cabinetModuleWidthInvalid', vars: { n: i + 1 } });
         }
+        if (o.n != null) {
+          const n = Number(o.n);
+          if (!Number.isInteger(n) || n < 1 || n > 4) {
+            out.push({ code: 'cabinetModuleCountInvalid', vars: {
+              n: i + 1, field: 'Drawers', value: String(o.n), used: L.modules[i]?.n ?? 3,
+            } });
+          }
+        }
+        if (o.shelves != null) {
+          const n = Number(o.shelves);
+          if (!Number.isInteger(n) || n < 0 || n > 4) {
+            out.push({ code: 'cabinetModuleCountInvalid', vars: {
+              n: i + 1, field: 'Shelves', value: String(o.shelves), used: L.modules[i]?.shelves ?? 2,
+            } });
+          }
+        }
       });
     }
   }

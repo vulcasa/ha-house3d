@@ -106,8 +106,8 @@ A single `w` (with the others missing) is not enough: the front falls back to an
 range above for drawing, falls back to the family default module list, treats an unknown `kind` as
 a door, truncates the strip to 12 and caps a `plinth`/worktop so a door still fits — each with
 a warning (`unknownCabinetFamily`, `cabinetFieldInvalid`, `cabinetModulesInvalid`,
-`cabinetModuleLimit`, `cabinetModuleInvalid`, `cabinetModuleWidthInvalid`, `cabinetTopInvalid`,
-`cabinetHandleInvalid`). The plan's own values are never rewritten, so a half-typed `0.55` stays
+`cabinetModuleLimit`, `cabinetModuleInvalid`, `cabinetModuleWidthInvalid`,
+`cabinetModuleCountInvalid`, `cabinetTopInvalid`, `cabinetHandleInvalid`). The plan's own values are never rewritten, so a half-typed `0.55` stays
 `0.55` and the editor keeps its input. Extra fields are preserved on save.
 
 **2D plan.** `footprint()` is `width × depth`; the plan draws the module dividers and shades an

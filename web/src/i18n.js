@@ -685,6 +685,7 @@ const ZH = {
   'Cabinet "{name}" has more than {max} modules; showing the first {max}.': '柜体“{name}”超过 {max} 格；只显示前 {max} 格。',
   'Cabinet "{name}": module {n} has an unknown kind "{kind}"; drawing it as a door.': '柜体“{name}”：第 {n} 格有未知类型“{kind}”；按门绘制。',
   'Cabinet "{name}": module {n} has an invalid width; the front splits evenly.': '柜体“{name}”：第 {n} 格宽度无效；正面改为等分。',
+  'Cabinet "{name}": module {n} has an invalid {field} value ({value}); using {used}.': '柜体“{name}”：第 {n} 格的{field}（{value}）无效；改用 {used}。',
   "Bed": "床",
   "Nightstand": "床头柜",
   "Dresser": "斗柜",
