@@ -8,7 +8,7 @@ import { h } from './ui/dom.js';
 import { phoneLayout, sameLayout } from './ui/layout.js';
 import { createPullUp } from './ui/pullup.js';
 import { isPhone, post, incoming, haptic } from './bridge.js';
-import { bindPlan, watch, resync, findGroups, setGroup, watchSun, watchPresence, watchConnection, resyncAll, getHass, restorePreviousPlan } from './ha.js';
+import { bindPlan, watch, resync, findGroups, setGroup, watchSun, watchPresence, watchConnection, resyncAll, getHass, restorePreviousPlan, canon } from './ha.js';
 import { ZONE_COLORS } from './three/zones.js';
 import { initKiosk, toggleKiosk } from './kiosk.js';
 import { layoutPin, applyUiPrefs } from './prefs.js';
@@ -61,7 +61,7 @@ function openEditor(options) {
 // demand-driven render loop still idles (and the badge then shows "—").
 // ?fps=0 hides it; a software rasteriser gets a "软件渲染" label (see three/quality.js).
 function mountFpsBadge(world, panel) {
-  if (new URLSearchParams(location.search).get('fps') === '0') return null;
+  if (new URLSearchParams(location.search).get('fps') === '0') return () => {};
   const text = h('span', { i18n: false }, 'FPS — · — ms · — calls');
   const badge = h('div', { i18n: false, role: 'status', 'aria-live': 'off', style: {
     position: 'fixed',
@@ -106,7 +106,8 @@ function mountFpsBadge(world, panel) {
     const right = r.width ? Math.max(8, window.innerWidth - r.right + 8) : 8;
     badge.style.right = `${Math.round(right)}px`;
   };
-  new ResizeObserver(place).observe(panel.canvas);
+  const observer = new ResizeObserver(place);
+  observer.observe(panel.canvas);
   window.addEventListener('resize', place, { passive: true });
 
   const update = () => {
@@ -117,8 +118,15 @@ function mountFpsBadge(world, panel) {
   };
   place();
   update();
-  setInterval(update, 500); // ~2×/s; reading stats only, never waking the renderer
-  return badge;
+  const timer = setInterval(update, 500); // ~2×/s; reading stats only, never waking the renderer
+  // house3d: the badge belongs to one viewer (main.js remounts it after a plan save); give the
+  // timer, the observer and the listener back instead of stacking a second badge on every rebuild.
+  return () => {
+    clearInterval(timer);
+    observer.disconnect();
+    window.removeEventListener('resize', place);
+    badge.remove();
+  };
 }
 
 function fatal(title, error, actions = []) {
@@ -141,10 +149,21 @@ async function restoreAndReload() {
   location.reload();
 }
 
+// house3d: the viewer that is mounted now, and how to take it apart again. Saving in the editor
+// changes the plan in Home Assistant, which the running viewer knows nothing about; closing the
+// editor re-reads the plan and rebuilds the viewer from it (reloadPlan below). The old world,
+// its watchers and its listeners are released first, so a save-and-close cannot stack a second
+// renderer, timer or badge on the first.
+let mounted = null;
+let reloading = false;
+let mountedKiosk = false;
+
 async function boot() {
+  let raw;
   let config;
   try {
-    config = normalize(structuredClone(await loadRawConfig()));
+    raw = structuredClone(await loadRawConfig());
+    config = normalize(raw);
   } catch (error) {
     fatal('Could not open this home', error, [
       { label: 'Restore previous', run: restoreAndReload },
@@ -153,8 +172,66 @@ async function boot() {
     ]);
     return;
   }
+  mountView(raw, config);
+}
+
+/** Takes the mounted viewer apart: its world, every watcher and listener it added. */
+function teardownView() {
+  const view = mounted;
+  mounted = null;
+  if (!view) return;
+  for (const off of view.offs.splice(0)) { try { off(); } catch { /* already gone */ } }
+  for (const observer of view.observers.splice(0)) { try { observer.disconnect(); } catch { /* already gone */ } }
+  try { view.world?.dispose(); } catch (error) { console.warn('[house3d] could not free the old view', error); }
+}
+
+/**
+ * Re-reads the stored plan and rebuilds the viewer on the level it is showing, without a page
+ * reload: rooms, furniture, devices and the control panel all come from the plan Home Assistant
+ * has now. Nothing is taken from an editor: if the stored plan is the one already on screen (the
+ * editor was closed without saving, or not changed) nothing is rebuilt, so unsaved edits cannot
+ * leak in. Camera and zoom reset with the new world; the floor on show is kept.
+ * Called by panel-entry.js when it closes the editor overlay; safe to call at any time.
+ */
+export async function reloadPlan() {
+  if (reloading || !mounted) return false;
+  reloading = true;
+  const before = mounted;
+  try {
+    let raw;
+    try {
+      raw = structuredClone(await loadRawConfig());
+    } catch (error) {
+      // Home Assistant refused the read: keep showing the old plan rather than a blank stage.
+      before.panel?.toast?.(`Could not re-read the plan: ${error?.message || error}`, true);
+      return false;
+    }
+    if (mounted !== before) return false; // something else remounted while we read
+    if (canon(raw) === canon(before.raw)) return false; // nothing was saved
+    const config = normalize(raw);
+    mountView(raw, config, before.world?.level);
+    return true;
+  } catch (error) {
+    console.warn('[house3d] could not rebuild the view from the saved plan', error);
+    mounted?.panel?.toast?.(`Could not rebuild the view: ${error?.message || error}`, true);
+    return false;
+  } finally {
+    reloading = false;
+  }
+}
+
+function mountView(raw, config, level = null) {
+  teardownView();
+  const view = { raw, config, store: null, panel: null, world: null, offs: [], observers: [] };
+  mounted = view;
+  // Every window/document listener this mount adds is given back by teardownView().
+  const on = (target, type, fn, opts) => {
+    target.addEventListener(type, fn, opts);
+    view.offs.push(() => target.removeEventListener(type, fn, opts));
+  };
 
   const store = createStore(config);
+  view.store = store;
   bindPlan(config);
   const linked = [...config.lights, ...config.acs].some(isLinked);
   // Never invent a starting state for real hardware: it reports its own.
@@ -181,10 +258,11 @@ async function boot() {
       else openEditor(); // house3d: the menu button opens the plan editor
     },
   });
+  view.panel = panel;
 
   try {
     world = createWorld(panel.canvas, config, store, {
-      level: savedLevel(config),
+      level: level || savedLevel(config),
       onLevel(id) {
         panel.levelShown(id);
         try { localStorage.setItem(levelKey(config), id); } catch { /* private mode */ }
@@ -240,6 +318,7 @@ async function boot() {
   }
 
   panel.attach(world);
+  view.world = world;
   // house3d: a plan from a newer version still opens; say what was not drawn exactly instead of
   // leaving the user to wonder. The editor repeats it in its status line.
   if (config.warnings?.length) {
@@ -247,15 +326,17 @@ async function boot() {
     panel.toast(`⚠ ${warningText(config.warnings[0])}${more}`);
     console.warn('[house3d] plan warnings', config.warnings);
   }
-  initKiosk(); // this device's full-screen choice
+  // house3d: this device's full-screen choice; it registers a page-level `pagehide` listener, so
+  // only the first mount does it.
+  if (!mountedKiosk) { mountedKiosk = true; initKiosk(); }
 
   // house3d: people seen by presence sensors
-  watchPresence(config, (id, s) => world.setPresence(id, s));
+  view.offs.push(watchPresence(config, (id, s) => world.setPresence(id, s)));
 
   // house3d: auto-off timers (a plug's own, a countdown number, an automation): tiles, sheets and
   // a badge in 3D. Two items on one entity (a bike and its charger's plug) get one badge, on the device.
   let badgeOf = new Map();
-  watchTimers(config, {
+  view.offs.push(watchTimers(config, {
     sources(src) {
       panel.setTimerSources(src);
       const byEntity = new Map();
@@ -270,17 +351,17 @@ async function boot() {
       panel.setTimers(active);
       world.setTimers(new Map([...active].filter(([id]) => badgeOf.has(id))));
     },
-  });
+  }));
 
   // house3d: sunlight from Home Assistant's sun.sun (?sun=azimuth,elevation tries a position)
   const sunQ = new URLSearchParams(location.search).get('sun');
-  if (sunQ) { const [az, el] = sunQ.split(',').map(Number); world.setSun({ azimuth: az, elevation: el }); } else watchSun((s) => world.setSun(s));
+  if (sunQ) { const [az, el] = sunQ.split(',').map(Number); world.setSun({ azimuth: az, elevation: el }); } else view.offs.push(watchSun((s) => world.setSun(s)));
 
   // house3d: an unreachable Home Assistant gets a bar, and everything is re-read on reconnect.
-  watchConnection((online) => {
+  view.offs.push(watchConnection((online) => {
     panel.setOffline(!online && Boolean(getHass()));
     if (online && getHass()) resyncAll();
-  });
+  }));
 
   // house3d: Home Assistant groups -> rounded floor zones + chips (hover shows, tap switches).
   const groups = findGroups(config).map((g, i) => ({ ...g, color: ZONE_COLORS[i % ZONE_COLORS.length] }));
@@ -331,8 +412,8 @@ async function boot() {
   }
   incoming.setFold = (rect) => { fold = rect || null; applyLayout(); };
   // house3d: the header's layout button pins side-by-side or stacked (remembered per browser).
-  window.addEventListener('house3d:layout', applyLayout);
-  window.addEventListener('resize', applyLayout);
+  on(window, 'house3d:layout', applyLayout);
+  on(window, 'resize', applyLayout);
   applyLayout();
 
   // On a phone the header sits lower (status bar) but is closer to the model; with the
@@ -344,8 +425,11 @@ async function boot() {
     else world.setInsets(STAGE_INSETS[0], STAGE_INSETS[1] + floorsInset);
   }
   applyInsets();
-  new ResizeObserver(() => (isPhone ? applyInsets() : world.resize())).observe(panel.canvas);
-  new ResizeObserver(applyLayout).observe(app);
+  const stageObserver = new ResizeObserver(() => (isPhone ? applyInsets() : world.resize()));
+  stageObserver.observe(panel.canvas);
+  const layoutObserver = new ResizeObserver(applyLayout);
+  layoutObserver.observe(app);
+  view.observers.push(stageObserver, layoutObserver);
 
   const show = () => { world.setRunning(true); if (!reduceMotion) world.intro(); };
   const hide = () => { world.setRunning(false); };
@@ -356,20 +440,20 @@ async function boot() {
     // Swiping in from the left edge goes back from a device sheet, as it does everywhere on iOS
     // (beside the 3D stage, from the sheet's own left edge).
     let edge = null;
-    window.addEventListener('pointerdown', (ev) => {
+    on(window, 'pointerdown', (ev) => {
       const left = layout?.kind === 'split' ? layout.end : 0;
       edge = ev.clientX >= left && ev.clientX - left < 28 ? { x: ev.clientX, y: ev.clientY } : null;
     }, true);
-    window.addEventListener('pointerup', (ev) => {
+    on(window, 'pointerup', (ev) => {
       const swiped = edge && ev.clientX - edge.x > 56 && Math.abs(ev.clientY - edge.y) < 80;
       edge = null;
       if (swiped && panel.closeSheet()) haptic('light');
     }, true);
-    window.addEventListener('pointercancel', () => { edge = null; }, true);
+    on(window, 'pointercancel', () => { edge = null; }, true);
   }
   incoming.applyRemote = (update) => store.applyRemote(update);
   store.onSettled = resync; // a settled command: show what the device really did
-  watch((update) => store.applyRemote(update)); // live Home Assistant state
+  view.offs.push(watch((update) => store.applyRemote(update))); // live Home Assistant state
   incoming.adopt = (state) => store.adopt(state);
   incoming.share = () => store.share();
   incoming.openDevice = (id) => {
@@ -385,17 +469,18 @@ async function boot() {
   };
   // The loop pauses whenever the page is hidden; any sign of life resumes it.
   const resume = () => { if (!document.hidden && !world.isRunning()) world.setRunning(true); };
-  document.addEventListener('visibilitychange', () => (document.hidden ? hide() : resume()));
-  for (const type of ['focus', 'pageshow', 'pointermove', 'pointerdown']) window.addEventListener(type, resume, { passive: true });
+  on(document, 'visibilitychange', () => (document.hidden ? hide() : resume()));
+  for (const type of ['focus', 'pageshow', 'pointermove', 'pointerdown']) on(window, type, resume, { passive: true });
 
   const opened = window.__HOUSE_BOOT__?.openDevice || new URLSearchParams(location.search).get('device');
   if (store.acCfg.has(opened)) panel.openSheet({ kind: 'ac', id: opened });
   else if (store.lightCfg.has(opened)) panel.openSheet({ kind: 'light', id: opened });
 
   show();
-  mountFpsBadge(world, panel);
+  view.offs.push(mountFpsBadge(world, panel));
   post('ready', { summary: store.summary() });
-  window.__house = { store, world, panel, config }; // handy in the dev console
+  // handy in the dev console; panel-entry.js calls reloadPlan() after the editor saved and closed.
+  window.__house = { store, world, panel, config, reloadPlan };
 }
 
 // The floor a home on several floors was last looked at, kept per home.

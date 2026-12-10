@@ -1,6 +1,6 @@
 // Turns the rooms + openings of a plan into floors, walls and windows.
 import * as THREE from 'three';
-import { box, mat, at, floorMesh, floorStepMaterial } from './kit.js';
+import { box, mat, at, floorMesh, floorMaterial, floorStepMaterial } from './kit.js';
 import { SLAB } from '../config.js';
 
 const EXT_T = 0.2;   // exterior wall thickness
@@ -15,6 +15,28 @@ const NEAR_BAND = 0.05; // ...and how far past that before it changes its mind
 const WALL_TIME = 0.28; // seconds for a wall to sink or rise
 
 const key = (v) => Math.round(v * 1000);
+
+// house3d: gives a raised platform's top face the room's floor texture with the same world-metre
+// UVs as floorMesh() (kit.js), so the raised surface lines up with the floors of the rooms around
+// it. The repeat size is read back from the room's own floor mesh rather than hard-coded here, so
+// the platform keeps following kit.js if that scale ever changes.
+function floorWorldUV(mesh, room, floor) {
+  const fpos = floor.geometry.attributes.position;
+  const fuv = floor.geometry.attributes.uv;
+  const du = fuv.getX(1) - fuv.getX(0);
+  const tile = Math.abs(du) > 1e-9 ? (fpos.getX(1) - fpos.getX(0)) / du : 0;
+  if (!(Math.abs(tile) > 1e-6)) return; // no usable floor mapping: leave the face as it is
+  const pos = mesh.geometry.attributes.position;
+  const normal = mesh.geometry.attributes.normal;
+  const uv = mesh.geometry.attributes.uv;
+  const cx = room.x + room.w / 2;
+  const cz = room.z + room.d / 2;
+  for (let i = 0; i < normal.count; i++) {
+    if (normal.getY(i) <= 0.5) continue; // the top face only; the sides stay the solid step tone
+    uv.setXY(i, (cx + pos.getX(i)) / tile, (cz + pos.getZ(i)) / tile);
+  }
+  uv.needsUpdate = true;
+}
 
 // Splits every room edge into wall segments, classifying each as exterior / interior
 // and attaching the opening (door, window, ...) that covers it, if any.
@@ -141,15 +163,24 @@ export function buildHouse(config, level = config.levels[0]) {
     // up, the platform's side gives the visible step, and the walls keep starting at the level
     // floor and their full height (they are built below, untouched).
     const raise = Math.max(0, Math.min(Number(room.raise) || 0, H - 0.05));
-    if (raise > 0.001) {
-      const platform = box(room.w, raise - 0.004, room.d, floorStepMaterial(room.floor), { r: 0 });
-      at(platform, room.x + room.w / 2, 0, room.z + room.d / 2);
-      platform.receiveShadow = true;
-      group.add(platform);
-    }
     const floor = floorMesh(room, room.floor);
     floor.position.y = raise;
     floor.userData = { kind: 'room', id: room.id };
+    if (raise > 0.001) {
+      // house3d: the platform's own top face is the room's floor — the same material (the room's
+      // own `floor` kind, never the oak default) with UVs in world metres, so the raised surface
+      // lines up with the rooms around it. The sides keep the solid step tone. The floor mesh
+      // stays for picking only: drawn at the same height as the platform's top, two surfaces would
+      // fight for the depth buffer (the visible top used to flip to the step tone on coarse,
+      // 16-bit depth buffers); one surface is the platform's top.
+      const step = floorStepMaterial(room.floor);
+      const platform = box(room.w, raise, room.d, [step, step, floorMaterial(room.floor), step, step, step], { r: 0 });
+      at(platform, room.x + room.w / 2, 0, room.z + room.d / 2);
+      floorWorldUV(platform, room, floor);
+      platform.receiveShadow = true;
+      group.add(platform);
+      floor.visible = false; // still a picking target (three raycasts hidden meshes)
+    }
     floors.push(floor);
     group.add(floor);
   }

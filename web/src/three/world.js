@@ -334,14 +334,26 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  // an "N" on the base, on the true-north side of the model
+  // an "N" on the base, on the true-north side of the model, clear of the house itself.
+  // house3d: the distance to the north edge of the base is the rectangle's support function in
+  // that direction (|nx|·halfW + |nz|·halfD) plus the marker's own half size. Measuring from the
+  // centre with half of the *longer* span (the old `span * 0.5 + 0.45`) cut the corner whenever
+  // true north was diagonal, which could put the N inside a room, drawn over its floor and
+  // furniture. From the edge outward it never is, whatever `north` and the camera azimuth are.
+  const NORTH_CLEAR = 0.6; // half the sprite (0.45) plus a little air, measured from the walls
+  function northClearance() {
+    const b = level.bounds;
+    const hw = (b.maxX - b.minX) / 2;
+    const hd = (b.maxZ - b.minZ) / 2;
+    return Math.abs(northDir.x) * hw + Math.abs(northDir.z) * hd + NORTH_CLEAR;
+  }
   const northMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow('#ff6b5a', 'N'), transparent: true, depthWrite: false }));
   northMark.scale.setScalar(0.9);
   scene.add(northMark);
   let sunState = null;
   function placeSun() {
     const base = new THREE.Vector3(center.x, level.elevation, center.z);
-    northMark.position.copy(base).addScaledVector(northDir, span * 0.5 + 0.45).setY(level.elevation + 0.35);
+    northMark.position.copy(base).addScaledVector(northDir, northClearance()).setY(level.elevation + 0.3);
     const el = sunState ? rad(sunState.elevation) : -1;
     const up = Math.max(0, Math.sin(el));
     const day = Math.min(1, Math.max(0, sunState ? sunState.elevation / 25 : 0));   // 0 at the horizon, 1 from 25°
@@ -642,6 +654,10 @@ export function createWorld(canvas, config, store, { onHover, onPick, onHold = n
     } else {
       const b = level.bounds;
       box = new THREE.Box3(new THREE.Vector3(b.minX, y, b.minZ), new THREE.Vector3(b.maxX, y + H * 0.8, b.maxZ));
+      // house3d: the "N" stands on the base outside the walls; frame it too (with half its size),
+      // so turning the model until true north faces the camera cannot push it off the bottom edge.
+      box.expandByPoint(v.set(northMark.position.x, y, northMark.position.z));
+      box.expandByVector(v.set(0.45, 0, 0.45));
     }
     const { dist, center: c } = fitDistance(box, rig.goal.az, rig.goal.el, fill);
     rig.goal.dist = dist * rig.zoom;
