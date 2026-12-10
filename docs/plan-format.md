@@ -42,7 +42,7 @@ open/close and the position slider call `cover.open_cover`, `cover.close_cover` 
 | `ySnap: false` | small devices | Don't sit on the furniture underneath (soundbars, table lamps, speakers do by default). |
 | `type: "thermostat"` | ac | A wall screen instead of a split AC. |
 | `type: "showerHead"` | furniture | A wall-mounted shower: riser, mixer and a round head on an arm. `width` is the head's diameter (0.12–0.6 m, default 0.3), `height` the height of the head above the floor (default 2.0). It snaps to a wall and faces into the room. |
-| `type: "showerGlass"` | furniture | A glass shower door: a framed, transparent leaf with a hinge and a handle. `width` × `height` are the leaf's real size (default 0.9 × 2.0 m). It snaps to a wall and faces into the room; the glass never hides the room behind it. |
+| `type: "showerGlass"` | furniture | A glass shower door: a framed, transparent leaf with a hinge and a handle. `width` × `height` are the leaf's real size (default 0.9 × 2.0 m). It is **freestanding**: place it anywhere on the floor (e.g. as a screen between the shower and the room) and turn it freely — it does not snap to a wall. Only the shower head is wall-mounted. The glass never hides the room behind it. |
 | `stackedOn: "<id>"` | washer, dryer | Stands this unit on the washer or dryer with that id, in the same room: its height becomes that unit's height + 0.85 m (a 2 cm stacking-kit plate fills the gap above the lower unit). Only the height comes from the stack — choosing the base in the editor copies its X/Z once so the upper starts exactly on top, after which X and Z stay independent, so moving the lower one does not move the upper one. A missing, other-room or non-laundry target and a loop of stacks are ignored with a warning and the unit is drawn on the floor. |
 | `underlay: { src, x, z, w, h, opacity, hidden, locked }` | plan | A photo or scan of the real floor plan, drawn under the rooms to trace over. `x`/`z` is its top-left corner and `w`/`h` its size in metres; `src` is an image data URL (JPEG/PNG/WebP/GIF, at most 1.5 MB decoded), so the picture travels inside the plan and through Home Assistant's config store. `opacity` is 0.05–1 (default 0.55), `hidden` hides it, `locked` protects it from replace/fit/calibrate. Optional and additive: older plans have none, readers that don't know the field ignore it, and a broken one is dropped with a warning. |
 
@@ -76,3 +76,10 @@ value per rectangle, so the bay can be part of the living room and still be rais
 
 `tools/check_plan.py <plan.json>` checks a plan for furniture through walls, overlaps, blocked doors,
 seating that doesn't face the room, wall plates hidden behind furniture and more.
+
+The editor runs a cheap subset of the same geometry on the floor being edited, after adding,
+dragging or changing an item: furniture overlapping furniture (rugs are ignored), a piece outside
+its room or through / too close to a wall, a piece in a door's clearance (or in front of a window)
+and invalid `stackedOn` laundry. Offending pieces are highlighted and the status line names the
+reason; the hint never blocks “Save & apply”. Whole-plan rules (facing, reachability, wall plates,
+openings on a wall) stay in `check_plan.py`.

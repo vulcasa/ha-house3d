@@ -324,6 +324,9 @@ export async function bootEditor(root, options = {}) {
   const status = h('div.status', { role: 'status', 'aria-live': 'polite' });
   const saveBtn = h('button.btn.primary', { onclick: save }, icon('check', 15, 2.4), 'Save & apply');
   const hint = h('div.hint', 'Tap to select · drag what is selected · drag its round handle to turn it · pinch to zoom');
+  // house3d (B2): shown while the selected item is one of several stacked on the same spot, so the
+  // user knows a second tap reaches the one below.
+  const pickHint = h('div.pick-hint', { role: 'status', 'aria-live': 'polite' });
   const levelBar = h('div.levels', { role: 'tablist', 'aria-label': 'Floors' });
   // An empty floor says how to start it.
   const emptyCard = h('div.empty-card');
@@ -349,7 +352,7 @@ export async function bootEditor(root, options = {}) {
         h('button.btn', { onclick: exportPlan }, 'Export…'),
         saveBtn)),
     sidebar,
-    h('main.canvas', plan, levelBar, emptyCard, addBar(), zoomBar()),
+    h('main.canvas', plan, levelBar, emptyCard, addBar(), zoomBar(), pickHint),
     h('aside.right', h('div.preview-wrap', previewHost, previewToggle), inspector),
     h('footer.foot', status),
     toastEl));
@@ -420,9 +423,11 @@ export async function bootEditor(root, options = {}) {
     clearTimeout(typingTimer);
     typingTimer = 0;
     renderSidebar();
+    // Validate first: the plan's conflict highlight (B7) reads the result (it is cheap, current
+    // floor only, and this path runs when a drag ends or typing pauses — never per frame).
+    validate();
     renderPlan();
     if (redrawInspector) renderInspector();
-    validate();
     schedulePreview();
   }
 
@@ -432,10 +437,12 @@ export async function bootEditor(root, options = {}) {
     // Something on another floor (picked in the list or a scene's rules): that floor comes up.
     const item = next.index != null ? doc[KEYS[next.kind]]?.[next.index] : null;
     const on = item && levelOf(next.kind, item);
-    if (on && on !== level) { level = on; view = null; world?.setLevel(level); wakePreview(); }
+    const jumped = Boolean(on && on !== level);
+    if (jumped) { level = on; view = null; world?.setLevel(level); wakePreview(); }
     sel = next;
     lastSnapshotKey = null;
     renderSidebar();
+    if (jumped) validate(); // the placement hints are per floor (B7)
     renderPlan();
     renderInspector();
     if (isPhone) phone.selected(next);
@@ -537,6 +544,8 @@ export async function bootEditor(root, options = {}) {
     if (sel.kind === 'level') sel = { kind: 'level', id };
     lastSnapshotKey = null;
     renderSidebar();
+    // The placement hints are per floor (B7): re-check before drawing the new one.
+    validate();
     renderPlan();
     renderInspector();
     world?.setLevel(level); wakePreview();
@@ -993,10 +1002,334 @@ export async function bootEditor(root, options = {}) {
 
   /* ---------- validation + preview ---------- */
 
+  // house3d (B7): placement conflicts for the floor being edited. The geometry mirrors
+  // tools/check_plan.py: walls are centred on the room lines (0.10 m outside, 0.05 m between rooms)
+  // and every piece is centred on `pos`, faces +z before `rot`. This is a non-blocking hint, run
+  // after add / drag / inspector changes; it never touches `valid`, so Save & apply always works.
+  // It is deliberately the high-value subset — overlap, outside the room, through / too close to a
+  // wall, door and window clearance, and invalid stacked laundry. Facing, reachability, wall plates
+  // and opening-on-a-wall checks stay in check_plan.py (they are whole-plan checks, not per-drag).
+  const EXT_HALF = 0.1;
+  const INT_HALF = 0.05;
+  const WALL_CLEAR = 0.06;
+  const OVERLAP_EPS = 0.005;
+  const DOOR_CLEAR = 0.7;
+  const WINDOW_NEAR = 0.35;
+  // Pieces that belong against a wall in check_plan.py's rule 1 (broader than the editor's
+  // snapping set: a wardrobe or a TV stand is expected to touch its wall, it just is not snapped
+  // there by the mouse).
+  const PLAN_WALL_MOUNTED = new Set(['tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard',
+    'vanity', 'toilet', 'showerHead']);
+
+  let placementList = [];
+  let placementBad = new Set();
+  let placementMsg = new Map();
+
+  const rectPoly = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+
+  function roomAtPoint([px, pz], rooms) {
+    return rooms.find((r) => px >= r.rect[0] - 1e-6 && px <= r.rect[0] + r.rect[2] + 1e-6
+      && pz >= r.rect[1] - 1e-6 && pz <= r.rect[1] + r.rect[3] + 1e-6) || null;
+  }
+  const sameRoomGroup = (a, b) => (a.partOf || a.id) === (b.partOf || b.id);
+
+  // The span of an opening / room edge on a wall running along `axis` at coordinate `c`.
+  function edgeSpan(x1, z1, x2, z2, axis, c) {
+    if (axis === 'x' && Math.abs(z1 - c) < 1e-6 && Math.abs(z2 - c) < 1e-6) return [Math.min(x1, x2), Math.max(x1, x2)];
+    if (axis === 'z' && Math.abs(x1 - c) < 1e-6 && Math.abs(x2 - c) < 1e-6) return [Math.min(z1, z2), Math.max(z1, z2)];
+    return null;
+  }
+
+  // The wall segments around one room: split at openings and at neighbouring rooms, so each piece
+  // knows whether it is an outside wall (0.10 m half), an interior one (0.05), or an open edge.
+  function roomWalls(room, rooms, opens) {
+    const [x, z, w, d] = room.rect;
+    const out = [];
+    const edges = [
+      ['x', z, x, x + w, [0, 1]], ['x', z + d, x, x + w, [0, -1]],
+      ['z', x, z, z + d, [1, 0]], ['z', x + w, z, z + d, [-1, 0]],
+    ];
+    for (const [axis, c, a, b, n] of edges) {
+      const cuts = new Set([a, b]);
+      for (const o of opens) {
+        const span = edgeSpan(o.from[0], o.from[1], o.to[0], o.to[1], axis, c);
+        if (span) for (const v of span) if (v > a + 1e-6 && v < b - 1e-6) cuts.add(v);
+      }
+      for (const q of rooms) {
+        if (q === room) continue;
+        const [qa, qb] = axis === 'x' ? [q.rect[0], q.rect[0] + q.rect[2]] : [q.rect[1], q.rect[1] + q.rect[3]];
+        for (const v of [qa, qb]) if (v > a + 1e-6 && v < b - 1e-6) cuts.add(v);
+      }
+      const sorted = [...cuts].sort((p, q) => p - q);
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const s = sorted[i];
+        const e = sorted[i + 1];
+        if (e - s < 1e-6) continue;
+        const mid = (s + e) / 2;
+        const pt = axis === 'x' ? [mid, c] : [c, mid];
+        const other = roomAtPoint([pt[0] - n[0] * 0.03, pt[1] - n[1] * 0.03], rooms);
+        const kind = !other ? 'exterior' : sameRoomGroup(other, room) ? 'same' : 'interior';
+        let opening = null;
+        for (const o of opens) {
+          const span = edgeSpan(o.from[0], o.from[1], o.to[0], o.to[1], axis, c);
+          if (span && span[0] - 1e-6 <= mid && mid <= span[1] + 1e-6) opening = o.type;
+        }
+        const half = kind === 'same' || opening === 'open' ? 0 : kind === 'exterior' ? EXT_HALF : INT_HALF;
+        out.push({ axis, c, a: s, b: e, n, half, kind, opening });
+      }
+    }
+    return out;
+  }
+
+  // Local [half width, z min, z max] of a piece before `rot` (check_plan.py body()).
+  function bodyOf(f) {
+    const [w, d] = footprint(f);
+    const hw = w / 2;
+    let z0 = -d / 2;
+    let z1 = d / 2;
+    if (f.type === 'desk') z1 = 0.72;      // its chair
+    if (f.type === 'island') z1 = 0.79;    // its stools
+    return [hw, z0, z1];
+  }
+  function polyOf(f) {
+    const [hw, z0, z1] = bodyOf(f);
+    const a = ((f.rot || 0) * Math.PI) / 180;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    return [[-hw, z0], [hw, z0], [hw, z1], [-hw, z1]]
+      .map(([lx, lz]) => [f.pos[0] + lx * c + lz * s, f.pos[1] - lx * s + lz * c]);
+  }
+  function polyInside(poly, [x, z, w, d], eps = 1e-6) {
+    return poly.every(([px, pz]) => px >= x - eps && px <= x + w + eps && pz >= z - eps && pz <= z + d + eps);
+  }
+  // Smallest overlap depth of two convex polygons along their edge normals (<= 0: apart).
+  function penetration(p, q) {
+    let best = Infinity;
+    for (const poly of [p, q]) {
+      for (let i = 0; i < poly.length; i++) {
+        const [x1, z1] = poly[i];
+        const [x2, z2] = poly[(i + 1) % poly.length];
+        let nx = z2 - z1;
+        let nz = x1 - x2;
+        const n = Math.hypot(nx, nz) || 1;
+        nx /= n;
+        nz /= n;
+        const pa = p.map(([x, z]) => x * nx + z * nz);
+        const qa = q.map(([x, z]) => x * nx + z * nz);
+        best = Math.min(best, Math.min(Math.max(...pa), Math.max(...qa)) - Math.max(Math.min(...pa), Math.min(...qa)));
+      }
+    }
+    return best;
+  }
+  function alongOf(poly, w) {
+    const vals = poly.map((p) => (w.axis === 'x' ? p[0] : p[1]));
+    return [Math.min(...vals), Math.max(...vals)];
+  }
+  function gapTo(poly, w) {
+    return Math.min(...poly.map((p) => (w.axis === 'x' ? (p[1] - w.c) * w.n[1] : (p[0] - w.c) * w.n[0])));
+  }
+  function overlapsAlong(poly, w) {
+    const [lo, hi] = alongOf(poly, w);
+    return hi > w.a + 1e-4 && lo < w.b - 1e-4;
+  }
+  function tallHeight(f) {
+    const own = Number(f.height);
+    switch (f.type) {
+      case 'wardrobe': return Number.isFinite(own) ? own : 2.1;
+      case 'bookshelf': return Number.isFinite(own) ? own : 1.8;
+      case 'kitchen': return f.upper === false ? 0.9 : 1.84;
+      case 'fridge': return 1.92;
+      case 'vanity': return 1.88;
+      case 'dresser': return 1.02;
+      case 'stairs': return 3;
+      case 'bed': return 1.02;
+      case 'plant': return Number.isFinite(own) ? own : 1.2;
+      default: return 0;
+    }
+  }
+
+  function placementIssues() {
+    const issues = [];
+    const bad = new Set();
+    const msgs = new Map();
+    const seen = new Set();
+    const add = (key, msg) => {
+      if (key) {
+        bad.add(key);
+        msgs.set(key, msgs.has(key) ? `${msgs.get(key)}\n${msg}` : msg);
+      }
+      if (seen.has(msg)) return;
+      seen.add(msg);
+      issues.push(msg);
+    };
+    const rooms = levelRooms();
+    if (!rooms.length) return { issues, bad, msgs };
+    const opens = doc.openings.filter((o) => here('opening', o) && Array.isArray(o.from) && Array.isArray(o.to));
+    const items = [];
+    doc.furniture.forEach((f, i) => {
+      if (!here('furniture', f) || !Array.isArray(f.pos)) return;
+      items.push({ f, i, poly: polyOf(f), name: typeLabel(f.type) });
+    });
+
+    // Rule 1: inside a room rectangle, and clear of its walls (wall-mounted pieces touch their wall).
+    for (const { f, i, poly, name } of items) {
+      const key = `furniture:${i}`;
+      const room = roomAtPoint(f.pos, rooms);
+      if (!room) { add(key, tf('{name} is outside every room on this floor', { name })); continue; }
+      const rects = groupRects(room).map((r) => r.rect);
+      if (!rects.some((rect) => polyInside(poly, rect))) {
+        add(key, tf('{name} sticks out of {room}', { name, room: roomName(room.id) }));
+      }
+      const front = [Math.sin(((f.rot || 0) * Math.PI) / 180), Math.cos(((f.rot || 0) * Math.PI) / 180)];
+      const wallMounted = PLAN_WALL_MOUNTED.has(f.type);
+      for (const w of roomWalls(room, rooms, opens)) {
+        if (w.kind === 'same' || !overlapsAlong(poly, w)) continue;
+        const gap = gapTo(poly, w);
+        const behind = front[0] * w.n[0] + front[1] * w.n[1] > Math.cos((1 * Math.PI) / 180);
+        if (wallMounted && behind) {
+          if (gap < w.half - 1e-3) add(key, tf('{name} goes through a wall', { name }));
+          continue;
+        }
+        const need = w.half + WALL_CLEAR;
+        if (gap >= need - 1e-6) continue;
+        if (gap < w.half - 1e-3) add(key, tf('{name} goes through a wall', { name }));
+        else add(key, tf('{name} is too close to a wall ({gap} m; keep {clear} m)', { name, gap: fix(gap), clear: WALL_CLEAR }));
+      }
+    }
+
+    // Rule 2: no two footprints overlap (a rug under things is fine, as in check_plan.py RUG_OK).
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i];
+        const b = items[j];
+        if (a.f.type === 'rug' || b.f.type === 'rug') continue;
+        const depth = penetration(a.poly, b.poly);
+        if (depth <= OVERLAP_EPS) continue;
+        const msg = tf('{name} and {other} overlap by {depth} m', { name: a.name, other: b.name, depth: fix(depth) });
+        add(`furniture:${a.i}`, msg);
+        add(`furniture:${b.i}`, msg);
+      }
+    }
+
+    // Rule 3: nothing but a rug inside a door's / open passage's clearance on either side.
+    for (const o of opens) {
+      if (o.type !== 'door' && o.type !== 'open') continue;
+      const horizontal = Math.abs(o.from[1] - o.to[1]) < 1e-6;
+      const [a, b] = horizontal
+        ? [Math.min(o.from[0], o.to[0]), Math.max(o.from[0], o.to[0])]
+        : [Math.min(o.from[1], o.to[1]), Math.max(o.from[1], o.to[1])];
+      const c = horizontal ? o.from[1] : o.from[0];
+      for (const sgn of [-1, 1]) {
+        const probe = horizontal ? [(a + b) / 2, c + sgn * 0.03] : [c + sgn * 0.03, (a + b) / 2];
+        if (!roomAtPoint(probe, rooms)) continue;
+        const other = roomAtPoint(horizontal ? [(a + b) / 2, c - sgn * 0.03] : [c - sgn * 0.03, (a + b) / 2], rooms);
+        const half = o.type === 'open' ? 0 : other ? INT_HALF : EXT_HALF;
+        // A door (or a narrow passage) keeps the whole width clear; a wide open passage only has to
+        // leave a 0.9 m lane through it, like check_plan.py.
+        const zones = [];
+        if (o.type === 'door' || b - a <= 1.2) {
+          zones.push([a, b]);
+        } else {
+          for (let s = a; s + 0.9 <= b + 1e-6; s += 0.05) zones.push([s, s + 0.9]);
+        }
+        const blockers = items.filter(({ f }) => f.type !== 'rug');
+        if (o.type === 'door' || b - a <= 1.2) {
+          const d0 = c + sgn * half;
+          const d1 = c + sgn * (half + DOOR_CLEAR);
+          const lo = Math.min(d0, d1);
+          const hi = Math.max(d0, d1);
+          const zone = horizontal ? rectPoly(a, lo, b, hi) : rectPoly(lo, a, hi, b);
+          for (const { i, poly, name } of blockers) {
+            if (penetration(zone, poly) > OVERLAP_EPS) add(`furniture:${i}`, tf('{name} blocks a {what}', { name, what: openingLabel(o.type) }));
+          }
+        } else {
+          // No lane: name the first piece that leaves none. Cheap because this only runs on a change.
+          const d0 = c + sgn * half;
+          const d1 = c + sgn * (half + DOOR_CLEAR);
+          const lo = Math.min(d0, d1);
+          const hi = Math.max(d0, d1);
+          const free = zones.some(([s, e]) => {
+            const zone = horizontal ? rectPoly(s, lo, e, hi) : rectPoly(lo, s, hi, e);
+            return !blockers.some(({ poly }) => penetration(zone, poly) > OVERLAP_EPS);
+          });
+          if (!free) {
+            const full = horizontal ? rectPoly(a, lo, b, hi) : rectPoly(lo, a, hi, b);
+            for (const { i, poly, name } of blockers) {
+              if (penetration(full, poly) > OVERLAP_EPS) {
+                add(`furniture:${i}`, tf('{name} blocks a {what}', { name, what: openingLabel(o.type) }));
+                break; // one named reason is enough
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Rule 4 (the cheap part): a tall piece in front of a window.
+    for (const o of opens) {
+      if (o.type !== 'window') continue;
+      const horizontal = Math.abs(o.from[1] - o.to[1]) < 1e-6;
+      const [a, b] = horizontal
+        ? [Math.min(o.from[0], o.to[0]), Math.max(o.from[0], o.to[0])]
+        : [Math.min(o.from[1], o.to[1]), Math.max(o.from[1], o.to[1])];
+      const c = horizontal ? o.from[1] : o.from[0];
+      const sill = Number(o.sill) || 0.85;
+      for (const { f, i, poly, name } of items) {
+        // check_plan.py leaves plants out of the window rule (their leaves are handled separately).
+        if (f.type === 'plant') continue;
+        const h = tallHeight(f);
+        if (!h || h <= sill + 0.1) continue;
+        const [lo, hi] = alongOf(poly, { axis: horizontal ? 'x' : 'z' });
+        if (hi <= a + 0.02 || lo >= b - 0.02) continue;
+        const dist = Math.min(...poly.map((p) => Math.abs((horizontal ? p[1] : p[0]) - c)));
+        if (dist < EXT_HALF + WINDOW_NEAR) add(`furniture:${i}`, tf('{name} stands in front of a window', { name }));
+      }
+    }
+
+    // Rule 5: stacked laundry — the target must be a washer / dryer in the same room, no loops.
+    const laundry = doc.lights.map((l, i) => ({ l, i })).filter(({ l }) => LAUNDRY_TYPES.includes(l.type));
+    const byId = new Map(laundry.map(({ l, i }) => [l.id, { l, i }]));
+    const below = new Map();
+    for (const { l, i } of laundry) {
+      if (l.stackedOn == null) continue;
+      const base = byId.get(l.stackedOn);
+      if (!base || base.l.room !== l.room) {
+        if (here('light', l)) add(`light:${i}`, tf('{name} is stacked on a missing or other-room unit', { name: l.name || typeLabel(l.type) }));
+        continue;
+      }
+      below.set(l.id, base.l.id);
+    }
+    const loop = new Set();
+    for (const { l } of laundry) {
+      if (!below.has(l.id) || loop.has(l.id)) continue;
+      const path = [];
+      const seenIds = new Map();
+      let cur = l.id;
+      while (below.has(cur) && !seenIds.has(cur)) { seenIds.set(cur, path.length); path.push(cur); cur = below.get(cur); }
+      if (seenIds.has(cur)) for (const id of path.slice(seenIds.get(cur))) loop.add(id);
+    }
+    for (const id of loop) {
+      const entry = byId.get(id);
+      if (entry && here('light', entry.l)) add(`light:${entry.i}`, tf('{name} is in a stacking loop', { name: entry.l.name || typeLabel(entry.l.type) }));
+    }
+    return { issues, bad, msgs };
+  }
+
+  // Toggle the highlight on the plan without a full re-render (validate() may run without one).
+  function paintPlacementBadges() {
+    for (const g of plan.querySelectorAll('g[data-kind="furniture"], g[data-kind="light"], g[data-kind="ac"]')) {
+      g.classList.toggle('bad', placementBad.has(`${g.dataset.kind}:${Number(g.dataset.index)}`));
+    }
+  }
+
   let valid = null;
   function validate() {
     try {
       valid = normalize(structuredClone(doc));
+      const placement = placementIssues();
+      placementList = placement.issues;
+      placementBad = placement.bad;
+      placementMsg = placement.msgs;
       const linked = [...doc.lights, ...doc.acs].filter(isLinked).length;
       const warnings = valid.warnings || [];
       status.className = 'status';
@@ -1011,15 +1344,24 @@ export async function bootEditor(root, options = {}) {
         // here (the plan itself is still saveable; the original enum values stay in the editor's copy).
         const more = warnings.length > 1 ? ` (+${warnings.length - 1})` : '';
         line.push(h('span.warn', ` · ⚠ ${warningText(warnings[0])}${more}`));
-        status.title = warnings.map(warningText).join('\n');
-      } else status.title = '';
+      }
+      if (placementList.length) {
+        // house3d (B7): a non-blocking placement hint, never disabling Save & apply.
+        const more = placementList.length > 1 ? ` (+${placementList.length - 1})` : '';
+        line.push(h('span.place', ` · ⚠ ${placementList[0]}${more}`));
+      }
+      status.title = [...warnings.map(warningText), ...placementList].join('\n');
       status.replaceChildren(...line);
     } catch (e) {
       valid = null;
+      placementList = [];
+      placementBad = new Set();
+      placementMsg = new Map();
       status.className = 'status bad';
       status.title = '';
       status.textContent = `⚠ ${e.message}`;
     }
+    paintPlacementBadges();
     saveBtn.disabled = !valid;
     if (isPhone) phone.refresh();
   }
@@ -1641,21 +1983,35 @@ export async function bootEditor(root, options = {}) {
       }
     }
 
+    // house3d (B2): the selected item is drawn last within its own layer, above anything stacked on
+    // it, so a lower device's selection ring stays visible. Doors/windows keep their place above
+    // furniture (a selected piece does not steal their clicks); `selKind` says which layer to bump.
+    let selNode = null;
+    let selKind = null;
     doc.furniture.forEach((f, i) => {
       if (!Array.isArray(f.pos) || !here('furniture', f)) return;
       const [w, d] = footprint(f);
       const stairs = f.type === 'stairs';
-      kids.push(sv('g', {
-        class: `p-furn${stairs ? ' stairs' : ''}${isSel('furniture', i) ? ' sel' : ''}${isMulti('furniture', i) ? ' multi' : ''}`, 'data-kind': 'furniture', 'data-index': i,
+      const bad = placementBad.has(`furniture:${i}`);
+      const node = sv('g', {
+        class: `p-furn${stairs ? ' stairs' : ''}${isSel('furniture', i) ? ' sel' : ''}${isMulti('furniture', i) ? ' multi' : ''}${bad ? ' bad' : ''}`, 'data-kind': 'furniture', 'data-index': i,
         transform: `translate(${f.pos[0]} ${f.pos[1]}) rotate(${-(f.rot || 0)})`,
       },
+        bad ? sv('title', {}, placementMsg.get(`furniture:${i}`) || '') : null,
         sv('rect', { x: -w / 2, y: -d / 2, width: w, height: d, rx: stairs ? 0.02 : 0.06 }),
         ...(stairs ? stairsMarks(w, d, 'p-stairs')
           : f.type === 'showerHead' ? showerHeadMarks(w, d)
             : f.type === 'showerGlass' ? showerGlassMarks(w)
               // a tick marks the front of the piece
-              : [sv('path', { d: `M${-w / 4} ${d / 2}H${w / 4}`, class: 'front' })])));
+              : [sv('path', { d: `M${-w / 4} ${d / 2}H${w / 4}`, class: 'front' })]));
+      if (isSel('furniture', i)) { selNode = node; selKind = 'furniture'; }
+      kids.push(node);
     });
+    if (selKind === 'furniture') {
+      const at = kids.indexOf(selNode);
+      if (at >= 0) kids.splice(at, 1);
+      kids.push(selNode);
+    }
 
     doc.openings.forEach((o, i) => {
       if (!here('opening', o)) return;
@@ -1669,21 +2025,30 @@ export async function bootEditor(root, options = {}) {
     doc.acs.forEach((a, i) => {
       if (!here('ac', a)) return;
       const rot = { north: 0, east: 90, south: 180, west: 270 }[a.wall] || 0;
-      kids.push(sv('g', {
-        class: `p-ac${isSel('ac', i) ? ' sel' : ''}${isMulti('ac', i) ? ' multi' : ''}`, 'data-kind': 'ac', 'data-index': i,
+      const bad = placementBad.has(`ac:${i}`);
+      const node = sv('g', {
+        class: `p-ac${isSel('ac', i) ? ' sel' : ''}${isMulti('ac', i) ? ' multi' : ''}${bad ? ' bad' : ''}`, 'data-kind': 'ac', 'data-index': i,
         transform: `translate(${a.pos[0]} ${a.pos[1]}) rotate(${rot})`,
       }, big ? sv('rect', { x: -0.62, y: -0.12, width: 1.24, height: 0.74, class: 'hit' }) : null,
         ...(a.type === 'thermostat'
           // a small wall screen with a thermometer on it
           ? [sv('rect', { x: -0.2, y: 0.06, width: 0.4, height: 0.3, rx: 0.06, class: 'thermostat' }), planGlyph('thermo', 0, 0.21, 0.26, -rot)]
           : [sv('rect', { x: -0.47, y: 0.08, width: 0.94, height: 0.24, rx: 0.07 }),
-            sv('path', { d: 'M-0.3 0.42v0.22M0 0.42v0.3M0.3 0.42v0.22', class: 'flow' })])));
+            sv('path', { d: 'M-0.3 0.42v0.22M0 0.42v0.3M0.3 0.42v0.22', class: 'flow' })]));
+      if (isSel('ac', i)) { selNode = node; selKind = 'ac'; }
+      kids.push(node);
     });
+    if (selKind === 'ac') {
+      const at = kids.indexOf(selNode);
+      if (at >= 0) kids.splice(at, 1);
+      kids.push(selNode);
+    }
 
     doc.lights.forEach((l, i) => {
       if (!here('light', l)) return;
+      const bad = placementBad.has(`light:${i}`);
       const g = sv('g', {
-        class: `p-light ${l.type}${isSel('light', i) ? ' sel' : ''}${isMulti('light', i) ? ' multi' : ''}${isLinked(l) ? ' linked' : ''}`, 'data-kind': 'light', 'data-index': i,
+        class: `p-light ${l.type}${isSel('light', i) ? ' sel' : ''}${isMulti('light', i) ? ' multi' : ''}${isLinked(l) ? ' linked' : ''}${bad ? ' bad' : ''}`, 'data-kind': 'light', 'data-index': i,
         transform: `translate(${l.pos[0]} ${l.pos[1]}) rotate(${-(l.rot || 0)})`,
       });
       if (big) g.append(sv('circle', { r: 0.58, class: 'hit' }));
@@ -1707,8 +2072,14 @@ export async function bootEditor(root, options = {}) {
       } else {
         g.append(sv('circle', { r: 0.34, class: 'halo' }), sv('circle', { r: l.type === 'table' ? 0.13 : 0.19 }));
       }
+      if (isSel('light', i)) { selNode = g; selKind = 'light'; }
       kids.push(g);
     });
+    if (selKind === 'light') {
+      const at = kids.indexOf(selNode);
+      if (at >= 0) kids.splice(at, 1);
+      kids.push(selNode);
+    }
 
     // Handles of what is selected, sized in screen pixels so they stay easy to grab at any zoom.
     const r = pixels(big ? 9 : 5.5);
@@ -1770,6 +2141,7 @@ export async function bootEditor(root, options = {}) {
       kids.push(ink);
     }
     plan.replaceChildren(...kids);
+    renderPickHint();
   }
 
   function planPoint(ev) {
@@ -1778,6 +2150,135 @@ export async function bootEditor(root, options = {}) {
     pt.y = ev.clientY;
     const p = pt.matrixTransform(plan.getScreenCTM().inverse());
     return [p.x, p.y];
+  }
+
+  /* ---------- stacked picks (B2) ---------- */
+
+  // Two devices (or pieces of furniture) can sit exactly on top of each other. Draw order is not
+  // enough to reach the lower one, so picking walks a stack of everything under the pointer, top
+  // first: a repeat tap cycles down it and Alt/⌥-click advances one step. The stack is in plan
+  // draw order (furniture, then ACs, then lights; the last drawn is on top), not in model order.
+  const PICK_KINDS = ['furniture', 'light', 'ac'];
+  const pickTol = () => pixels(isPhone ? 7 : 2);
+  const pickKey = (s) => `${s.kind}:${s.index}`;
+  const stackKey = (stack) => stack.map(pickKey).join(',');
+
+  // Local coordinates of a plan point in an item's unrotated frame. The SVG group is turned by
+  // `theta` (three.js rotation.y = rot, but the plan's y axis points down), so this undoes it.
+  function localOf([px, pz], [ox, oz], theta) {
+    const dx = px - ox;
+    const dz = pz - oz;
+    const c = Math.cos(theta);
+    const s = Math.sin(theta);
+    return [dx * c + dz * s, -dx * s + dz * c];
+  }
+
+  // Does a plan point fall on the item's drawn shape? Mirrors the symbols in renderPlan(): a
+  // rotated box for boxy devices and for furniture, a disc (the halo) for the small ones.
+  function pickHit(kind, item, pt, tol) {
+    if (!item || !Array.isArray(item.pos)) return false;
+    if (kind === 'furniture') {
+      const [w, d] = footprint(item);
+      const [lx, lz] = localOf(pt, item.pos, -((item.rot || 0) * Math.PI) / 180);
+      return Math.abs(lx) <= w / 2 + tol && Math.abs(lz) <= d / 2 + tol;
+    }
+    if (kind === 'ac') {
+      const rot = { north: 0, east: 90, south: 180, west: 270 }[item.wall] || 0;
+      const [lx, lz] = localOf(pt, item.pos, (rot * Math.PI) / 180);
+      const thermostat = item.type === 'thermostat';
+      return Math.abs(lx) <= (thermostat ? 0.22 : 0.5) + tol && lz >= (thermostat ? 0.02 : -0.14) - tol && lz <= (thermostat ? 0.4 : 0.62) + tol;
+    }
+    const [lx, lz] = localOf(pt, item.pos, -((item.rot || 0) * Math.PI) / 180);
+    if (item.type === 'strip') return Math.abs(lx) <= (item.length || 1) / 2 + tol && Math.abs(lz) <= 0.09 + tol;
+    if (item.type === 'soundbar') return Math.abs(lx) <= (item.length || 1.2) / 2 + tol && Math.abs(lz) <= 0.11 + tol;
+    const box = BOX_TYPES[item.type];
+    if (box) {
+      const [w, d] = box(item);
+      return Math.abs(lx) <= w / 2 + tol && Math.abs(lz) <= d / 2 + tol;
+    }
+    // Every other lamp / device is a disc (the inner halo circle is the clickable one).
+    return Math.hypot(lx, lz) <= 0.34 + tol;
+  }
+
+  function pickStackAt(pt, tol = pickTol()) {
+    const out = [];
+    for (let i = doc.lights.length - 1; i >= 0; i--) {
+      const l = doc.lights[i];
+      if (here('light', l) && pickHit('light', l, pt, tol)) out.push({ kind: 'light', index: i });
+    }
+    for (let i = doc.acs.length - 1; i >= 0; i--) {
+      const a = doc.acs[i];
+      if (here('ac', a) && pickHit('ac', a, pt, tol)) out.push({ kind: 'ac', index: i });
+    }
+    for (let i = doc.furniture.length - 1; i >= 0; i--) {
+      const f = doc.furniture[i];
+      if (here('furniture', f) && pickHit('furniture', f, pt, tol)) out.push({ kind: 'furniture', index: i });
+    }
+    return out;
+  }
+
+  // The stack the last picking tap landed on; the hint and the repeat-tap cycle both use it.
+  let cycleStack = [];
+  function rememberStack(stack) {
+    cycleStack = stack.length > 1 ? stack : [];
+    renderPickHint();
+  }
+  // What tapping again would reach from the current selection, if it still overlaps the stack.
+  function selectionCycle() {
+    if (!cycleStack.length || sel.index == null || !PICK_KINDS.includes(sel.kind)) return [];
+    const item = doc[KEYS[sel.kind]]?.[sel.index];
+    if (!item || !Array.isArray(item.pos)) return [];
+    const keys = new Set(cycleStack.map(pickKey));
+    return pickStackAt(item.pos).filter((s) => keys.has(pickKey(s)));
+  }
+  function renderPickHint() {
+    const stack = selectionCycle();
+    const here_ = stack.some((s) => s.kind === sel.kind && s.index === sel.index);
+    const show = here_ && stack.length > 1;
+    pickHint.classList.toggle('show', show);
+    if (!show) {
+      if (pickHint.textContent) pickHint.textContent = '';
+      return;
+    }
+    const devices = stack.every((s) => s.kind === 'light' || s.kind === 'ac');
+    const text = devices
+      ? tf('{n} devices overlap — tap again to select the next', { n: stack.length })
+      : tf('{n} items overlap — tap again to select the next', { n: stack.length });
+    if (pickHint.textContent !== text) pickHint.textContent = text;
+    pickHint.title = isPhone ? '' : tf('Or hold {key} and click', { key: K.alt });
+  }
+
+  // Resolves what a press on `kind`/`index` should actually grab: the current selection when it is
+  // in the stack (so dragging a lower item does not jump to the top one), else the topmost item.
+  function resolvePick(kind, index, pt) {
+    const stack = pickStackAt(pt);
+    if (!PICK_KINDS.includes(kind) || stack.length < 2) { rememberStack(stack); return { kind, index, stack }; }
+    rememberStack(stack);
+    const at = stack.findIndex((s) => s.kind === sel.kind && s.index === sel.index);
+    if (at >= 0 && stack.some((s) => s.kind === kind && s.index === index)) return { kind: sel.kind, index: sel.index, stack };
+    return { kind: stack[0].kind, index: stack[0].index, stack };
+  }
+
+  // A repeat tap on the same overlapping stack advances one step down. Returns true when it did.
+  let lastTap = null;
+  let pickTap = null;
+  function cycleFromTap(ev) {
+    const tap = pickTap;
+    pickTap = null;
+    if (!tap || ev.type !== 'pointerup') return false;
+    const now = Date.now();
+    const stack = pickStackAt([tap.x, tap.z]);
+    const key = stackKey(stack);
+    const at = stack.findIndex((s) => s.kind === sel.kind && s.index === sel.index);
+    const before = lastTap;
+    lastTap = { key, x: tap.x, z: tap.z, at: now };
+    if (stack.length < 2 || at < 0) return false;
+    const repeat = before && before.key === key && now - before.at <= 2200
+      && Math.hypot(before.x - tap.x, before.z - tap.z) <= pixels(isPhone ? 12 : 7);
+    if (!repeat) return false;
+    select(stack[(at + 1) % stack.length]);
+    haptic('light');
+    return true;
   }
 
   // Puts an AC on the nearest wall of the room under (or nearest to) the pointer.
@@ -1927,25 +2428,40 @@ export async function bootEditor(root, options = {}) {
     }
     plan.focus({ preventScroll: true });
     const el = ev.target.closest('[data-kind]');
-    const kind = el?.dataset.kind;
+    let kind = el?.dataset.kind;
+    let index = Number(el?.dataset.index);
     try { plan.setPointerCapture(ev.pointerId); } catch { /* a synthetic or already-lifted pointer */ }
     // house3d: Shift / ⌘-click adds or removes one item from the secondary selection.
     if ((ev.shiftKey || ev.metaKey) && kind && !['none', 'resize', 'oend', 'rothandle'].includes(kind)) {
-      toggleMulti(kind, Number(el.dataset.index));
+      toggleMulti(kind, index);
       return;
     }
-      // house3d: the rotate handle (one finger or the mouse): turns the item around its centre
-      if (kind === 'rothandle') {
-        const target = el.dataset.target;
-        const index = Number(el.dataset.index);
-        const item = doc[KEYS[target]][index];
-        const [px, pz] = planPoint(ev);
-        drag = { kind: 'rotate', target, index, moved: false, rot0: item.rot || 0, a0: Math.atan2(pz - item.pos[1], px - item.pos[0]) };
+    // house3d: the rotate handle (one finger or the mouse): turns the item around its centre
+    if (kind === 'rothandle') {
+      const target = el.dataset.target;
+      const index = Number(el.dataset.index);
+      const item = doc[KEYS[target]][index];
+      const [px, pz] = planPoint(ev);
+      drag = { kind: 'rotate', target, index, moved: false, rot0: item.rot || 0, a0: Math.atan2(pz - item.pos[1], px - item.pos[0]) };
+      return;
+    }
+    // house3d (B2): a press on stacked items keeps the lower one that is selected (so it can be
+    // dragged without moving the top one); Alt/⌥ + click steps to the next one straight away.
+    if (PICK_KINDS.includes(kind) && ev.button === 0) {
+      const pt = planPoint(ev);
+      const resolved = resolvePick(kind, index, pt);
+      kind = resolved.kind;
+      index = resolved.index;
+      if (ev.altKey && resolved.stack.length > 1) {
+        const at = resolved.stack.findIndex((s) => s.kind === sel.kind && s.index === sel.index);
+        lastTap = { key: stackKey(resolved.stack), x: pt[0], z: pt[1], at: Date.now() };
+        select(resolved.stack[(at >= 0 ? at + 1 : 0) % resolved.stack.length]);
         return;
       }
+      if (resolved.stack.length > 1) pickTap = { x: pt[0], z: pt[1] };
+    }
     // house3d: the right button turns furniture, lamps and devices around their centre.
     if (ev.button === 2 && (kind === 'furniture' || kind === 'light')) {
-      const index = Number(el.dataset.index);
       if (!isSel(kind, index)) select({ kind, index });
       const item = doc[KEYS[kind]][index];
       const [px, pz] = planPoint(ev);
@@ -1961,7 +2477,7 @@ export async function bootEditor(root, options = {}) {
       plan.classList.add('panning');
       return;
     }
-    startDrag(kind, Number(el.dataset.index), ev, el.dataset.handle);
+    startDrag(kind, index, ev, el?.dataset.handle);
   });
 
   // Picks up an item (or a handle of one) under the pointer.
@@ -2205,11 +2721,15 @@ export async function bootEditor(root, options = {}) {
   const endPointer = (ev) => {
     if (isPhone) return;
     wideFingers.delete(ev.pointerId);
+    const moved = pan ? pan.moved : drag?.moved;
     if (pan) {
       if (!pan.moved && pan.empty && ev.type === 'pointerup') select({ kind: 'home' });
       pan = null;
       plan.classList.remove('panning');
     }
+    // house3d (B2): a repeat tap (no drag) on the same stack reaches the item below.
+    if (moved) { pickTap = null; lastTap = null; }
+    else cycleFromTap(ev);
     endDrag();
   };
   plan.addEventListener('pointerup', endPointer);
@@ -2755,7 +3275,9 @@ export async function bootEditor(root, options = {}) {
     } else if (kind === 'furniture') {
       const stairs = item.type === 'stairs';
       const wall = WALL_FURNITURE.includes(item.type);
-      head(typeLabel(item.type), stairs ? 'Up to the floor above' : wall ? 'Wall-mounted' : 'Decoration only', true);
+      // house3d (B6): the glass shower door is a freestanding screen, not a wall piece.
+      const glass = item.type === 'showerGlass';
+      head(typeLabel(item.type), stairs ? 'Up to the floor above' : wall ? 'Wall-mounted' : glass ? 'Freestanding screen' : 'Decoration only', true);
       nodes.push(section('Furniture',
         bind('Type', choice(FURNITURE_TYPES.map((t) => [t, typeLabel(t)])), {
           get: () => item.type,
@@ -2770,14 +3292,18 @@ export async function bootEditor(root, options = {}) {
         row(bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum }),
           bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum })),
         wall ? bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum })
-          : stairs ? bind('Length, m', number(0.1), { ...optional(item, 'depth'), parse: optNum }) : bind('Colour (hex, optional)', text(), optional(item, 'color')),
+          : stairs ? bind('Length, m', number(0.1), { ...optional(item, 'depth'), parse: optNum })
+            : glass ? row(bind('Height, m', number(0.1), { ...optional(item, 'height'), parse: optNum }),
+              bind('Colour (hex, optional)', text(), optional(item, 'color')))
+              : bind('Colour (hex, optional)', text(), optional(item, 'color')),
         h('div.fields',
           h('button.btn', { onclick: () => rotate(90) }, icon('rotateCw', 14, 2.2), 'Turn 90°'),
           h('button.btn', { onclick: duplicate }, icon('duplicate', 14, 2.2), 'Duplicate')),
         h('p.note', wall
           ? tf('Wall-mounted: it snaps to the nearest wall of its room and faces into the room (hold {key} to place it freely). Width and height are its real size, in metres.', { key: K.alt })
-          : stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
-            : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
+          : glass ? tr('Freestanding: it stands anywhere on the floor and turns freely; it does not snap to a wall.')
+            : stairs ? 'Stairs climb in the direction of the arrow and reach the floor above; the floor above shows them faintly, to line its landing up.'
+              : 'The short line on the plan marks the front. Rotation 0° faces south (towards the bottom of the plan).')));
       nodes.push(copySection('furniture', sel.index));
     } else if (kind === 'opening') {
       head(openingLabel(item.type || 'door'), 'A gap or a window in a wall', true);
@@ -3239,7 +3765,7 @@ export async function bootEditor(root, options = {}) {
         h('button.btn.wide', { onclick: closeModals }, 'Keep editing')));
 
     sheet.append(grip, inspector);
-    canvas.append(plan, levelBar, emptyCard, h('div.p-preview', previewHost, previewToggle), issue, fitBtn, hint);
+    canvas.append(plan, levelBar, emptyCard, h('div.p-preview', previewHost, previewToggle), pickHint, issue, fitBtn, hint);
     const shell = h('div.editor.phone',
       h('header.p-bar', h('button.p-icon', { 'aria-label': 'Close', onclick: requestClose }, icon('close', 20, 2.2)),
         nameInput, undoBtn, redoBtn, doneBtn),
@@ -3342,6 +3868,7 @@ export async function bootEditor(root, options = {}) {
       try { plan.setPointerCapture(ev.pointerId); } catch { /* a synthetic or already-lifted pointer */ }
       fingers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
       if (fingers.size === 2) {
+        pickTap = null; // two fingers are a twist or a pinch, never a repeat tap
         // house3d: the first finger holds the selected lamp / piece of furniture: the second twists it
         if (gesture?.type === 'drag' && drag && TWISTS.includes(drag.kind)) {
           const [a, b] = [...fingers.values()];
@@ -3358,8 +3885,8 @@ export async function bootEditor(root, options = {}) {
       }
       if (fingers.size > 2) return;
       const el = ev.target.closest('[data-kind]');
-      const kind = el?.dataset.kind;
-      const index = Number(el?.dataset.index);
+      let kind = el?.dataset.kind;
+      let index = Number(el?.dataset.index);
       // A selected room is grabbed anywhere inside it, even over its furniture and lamps.
       const room = sel.kind === 'room' && doc.rooms[sel.index];
       const [px, pz] = planPoint(ev);
@@ -3374,6 +3901,14 @@ export async function bootEditor(root, options = {}) {
         if (!view) view = fitBox();
         gesture = { type: 'drag' };
         return;
+      }
+      // house3d (B2): the same stacked-pick rule as the mouse. A press keeps the selected lower
+      // device (so it can be dragged); a repeat tap on the same spot cycles to the next one.
+      if (PICK_KINDS.includes(kind)) {
+        const resolved = resolvePick(kind, index, [px, pz]);
+        kind = resolved.kind;
+        index = resolved.index;
+        if (resolved.stack.length > 1) pickTap = { x: px, z: pz };
       }
       const handle = kind === 'resize' || kind === 'oend';
       if (handle || (kind && kind !== 'none' && isSel(kind, index)) || (inRoom && kind !== 'light' && kind !== 'ac')) {
@@ -3419,11 +3954,14 @@ export async function bootEditor(root, options = {}) {
       if (!fingers.delete(ev.pointerId)) return;
       if (!gesture) return;
       if (gesture.type === 'drag') {
-        // A tap on what is already selected (just added, say) brings up its details.
+        // A tap on what is already selected (just added, say) brings up its details; on a stack
+        // the second tap reaches the item below first (B2).
         const tapped = ev.type === 'pointerup' && drag && !drag.moved && drag.kind !== 'resize' && drag.kind !== 'oend';
+        const moved = drag?.moved;
         endDrag();
         gesture = null;
-        if (tapped && ui.sheet === 'closed') { haptic('light'); setSheet('peek'); }
+        if (moved) { pickTap = null; lastTap = null; return; }
+        if (tapped && !cycleFromTap(ev) && ui.sheet === 'closed') { haptic('light'); setSheet('peek'); }
         return;
       }
       if (gesture.type === 'twist') {
@@ -3440,9 +3978,11 @@ export async function bootEditor(root, options = {}) {
       }
       if (gesture.type === 'pan' && !gesture.moved && ev.type === 'pointerup') {
         const { kind, index } = gesture;
-        if (kind && kind !== 'none' && kind !== 'resize' && kind !== 'oend') { haptic('light'); select({ kind, index }); }
+        if (cycleFromTap(ev)) { /* the repeat tap already picked the next item */ }
+        else if (kind && kind !== 'none' && kind !== 'resize' && kind !== 'oend') { haptic('light'); select({ kind, index }); }
         else if (ui.sheet !== 'closed') closeSheet();
       }
+      if (gesture.type !== 'pan' || gesture.moved) { pickTap = null; lastTap = null; }
       gesture = null;
     };
     plan.addEventListener('pointerup', lift);
@@ -3482,8 +4022,10 @@ export async function bootEditor(root, options = {}) {
         doneBtn.disabled = dirty && !valid;
         undoBtn.disabled = !undo.length;
         redoBtn.disabled = !redo.length;
-        // The phone layout has no footer: validation, and a newer plan's warnings, show here.
-        const warning = valid?.warnings?.length ? `⚠ ${warningText(valid.warnings[0])}` : '';
+        // The phone layout has no footer: validation, a newer plan's warnings and the placement
+        // hint (B7) show here, above the plan.
+        const warning = valid?.warnings?.length ? `⚠ ${warningText(valid.warnings[0])}`
+          : placementList.length ? `⚠ ${placementList[0]}${placementList.length > 1 ? ` (+${placementList.length - 1})` : ''}` : '';
         issue.textContent = valid ? warning : status.textContent;
         issue.classList.toggle('show', !valid || Boolean(warning));
       },
@@ -3493,9 +4035,9 @@ export async function bootEditor(root, options = {}) {
   }
 
   renderSidebar();
+  validate();
   renderPlan();
   renderInspector();
-  validate();
   dirty = false;
   validate();
   schedulePreview(0);
@@ -3529,7 +4071,10 @@ export async function bootEditor(root, options = {}) {
 
   // house3d: one narrow hook for the headless tests, which cannot drive a file picker. It does
   // exactly what the import button does with the chosen file and nothing more.
-  const api = { get doc() { return doc; }, select, tuya, links, phone, underlayFile: (file) => loadUnderlayFile(file) };
+  const api = {
+    get doc() { return doc; }, get issues() { return placementList.slice(); }, select, validate, tuya, links, phone,
+    underlayFile: (file) => loadUnderlayFile(file),
+  };
 
   // house3d: closing the overlay must leave nothing behind. panel-entry calls this before it
   // removes the overlay, and from disconnectedCallback; closeEditor() reaches it through

@@ -104,6 +104,16 @@ html.mode-editor, html.mode-editor body { user-select: none; }
 .canvas { grid-area: canvas; position: relative; min-width: 0; min-height: 0; }
 .plan { width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 .hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; font-size: 11.5px; color: var(--faint); pointer-events: none; }
+/* house3d (B2): "N overlap — tap again", shown only while a stack is available under the selection. */
+.pick-hint {
+  position: absolute; left: 50%; top: 12px; z-index: 4; display: none; max-width: calc(100% - 24px);
+  transform: translateX(-50%); padding: 7px 12px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; line-height: 1.3; text-align: center; color: #ffe0a8;
+  background: rgba(38, 30, 14, 0.92); border: 1px solid rgba(255, 196, 110, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); pointer-events: none;
+}
+.pick-hint.show { display: block; }
+.canvas.show-3d .pick-hint { visibility: hidden; }
 
 .p-room rect { stroke: #dfe3ec; stroke-width: 0.11; cursor: move; transition: fill 160ms; }
 .p-room:hover rect { filter: brightness(1.2); }
@@ -116,6 +126,13 @@ html.mode-editor, html.mode-editor body { user-select: none; }
 .p-furn .front { stroke: rgba(255, 255, 255, 0.45); stroke-width: 0.05; stroke-linecap: round; fill: none; pointer-events: none; }
 .p-furn:hover rect { fill: rgba(255, 255, 255, 0.14); }
 .p-furn.sel rect { fill: rgba(90, 150, 255, 0.28); stroke: #6aa6ff; stroke-width: 0.05; }
+/* house3d (B7): a piece with a placement conflict is ringed in warning red, dashed so it still
+   reads as an outline over the selection ring. */
+.p-furn.bad rect, .p-furn.bad .front { stroke: #ff8a7a; stroke-width: 0.06; stroke-dasharray: 0.1 0.06; }
+.p-furn.bad:hover rect { fill: rgba(255, 110, 95, 0.16); }
+/* A conflicting item can still be the selection: a blue glow keeps the selection readable
+   underneath the red conflict ring (the two hints mean different things). */
+.p-furn.sel, .p-ac.sel, .p-light.sel { filter: drop-shadow(0 0 0.1px #6aa6ff) drop-shadow(0 0 0.18px rgba(106, 166, 255, 0.75)); }
 
 .p-open { stroke-width: 0.2; stroke-linecap: butt; cursor: move; }
 .p-open.door { stroke: #e9a45a; }
@@ -126,6 +143,7 @@ html.mode-editor, html.mode-editor body { user-select: none; }
 .p-ac rect { fill: #5db2ff; stroke: #0a0e1a; stroke-width: 0.04; cursor: move; }
 .p-ac .flow { stroke: #5db2ff; stroke-width: 0.04; stroke-linecap: round; opacity: 0.6; fill: none; pointer-events: none; }
 .p-ac.sel rect { stroke: #fff; stroke-width: 0.07; }
+.p-ac.bad rect { stroke: #ff8a7a; stroke-width: 0.07; stroke-dasharray: 0.1 0.06; }
 
 .p-light { cursor: move; }
 .p-light circle, .p-light rect { fill: #ffb46b; stroke: #0a0e1a; stroke-width: 0.04; }
@@ -134,6 +152,8 @@ html.mode-editor, html.mode-editor body { user-select: none; }
 .p-light.linked circle:not(.halo), .p-light.linked rect { stroke: #6ee7a0; stroke-width: 0.06; }
 .p-light.sel circle:not(.halo), .p-light.sel rect { stroke: #fff; stroke-width: 0.08; }
 .p-light.sel .halo { fill: rgba(255, 255, 255, 0.2); }
+.p-light.bad circle:not(.halo), .p-light.bad rect { stroke: #ff8a7a; stroke-width: 0.07; stroke-dasharray: 0.08 0.05; }
+.p-light.bad .halo { fill: rgba(255, 110, 95, 0.22); }
 
 .p-handle { fill: #6aa6ff; stroke: #fff; vector-effect: non-scaling-stroke; stroke-width: 1.5px; }
 .p-handle.nw, .p-handle.se, .grab.nw, .grab.se { cursor: nwse-resize; }
@@ -281,6 +301,7 @@ dl.keys dd { margin: 0; color: var(--muted); }
 .status .ok { color: #4ade80; }
 .status .dirty { color: var(--warm); }
 .status .warn { color: var(--warm); }
+.status .place { color: #ff9c8d; }
 .status.bad { color: #ffb4a8; }
 
 .toast {
@@ -416,6 +437,9 @@ html.ios.mode-editor body { background: var(--bg); }
 .editor.phone[data-sheet='peek'] .canvas { bottom: calc(var(--peek-h) + var(--tools-h) - 12px); }
 .editor.phone .plan { position: absolute; inset: 0; }
 .editor.phone .hint { bottom: 12px; font-size: 12.5px; padding: 0 20px; transition: opacity 200ms; }
+/* On a phone the plan reaches down to the tools bar; the cycle hint sits just above it, out of
+   the sheet's way when details are open. */
+.editor.phone .pick-hint { top: auto; bottom: 34px; font-size: 13px; padding: 8px 14px; }
 .editor.phone:not([data-sheet='closed']) .hint { opacity: 0; }
 .p-preview { position: absolute; inset: 0; display: none; background: #0a0e1a; }
 .canvas.show-3d .p-preview { display: block; }

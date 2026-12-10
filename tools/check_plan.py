@@ -23,6 +23,8 @@ Rules (the ones from the brief, plus a few that follow from the same code):
   1. Furniture lies inside its room with >= 0.06 m from every wall face. Wall-mounted pieces
      (WALL_MOUNTED) touch the wall behind them with their back (within 0.02 m, never through it).
      Floor-standing devices (washer, fridge, bike, floor lamp...) follow the same clearance rule.
+     A glass shower door (showerGlass) is freestanding, not wall-mounted: it follows the ordinary
+     furniture clearance rule and can stand anywhere in the room.
   2. No two footprints overlap. Allowed: a rug under seating, tables and beds (RUG_OK); the chairs of
      a diningSet are part of that one item. A device may overlap only the furniture it stands on
      (config.js RESTING / surfaceUnder), and must sit fully on that top.
@@ -65,7 +67,7 @@ OVERLAP_EPS = 0.005               # penetration below this is touching, not over
 # rule 1 names tv, dresser, wardrobe, kitchen, bookshelf, sideboard; a TV stand, a vanity (its mirror is
 # on its back) and a toilet (cistern) belong against a wall for the same reason.
 WALL_MOUNTED = {'tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard', 'vanity', 'toilet',
-                'showerHead', 'showerGlass'}
+                'showerHead'}
 FACE_INTO_ROOM = WALL_MOUNTED | {'desk'}
 SEATS = {'sofa', 'armchair'}
 RUG_OK = {'sofa', 'armchair', 'coffeeTable', 'diningSet', 'desk', 'bed', 'nightstand', 'island'}

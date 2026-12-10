@@ -56,10 +56,12 @@ function chair(color = BLACK) {
   return group(...legs(0.42, 0.42, 0.44, m, 0.04, 0.015), at(box(0.44, 0.05, 0.44, m, { r: 0.02 }), 0, 0.42, 0), back);
 }
 
-// house3d: wall-mounted pieces (a shower head, a glass shower door) snap to a wall and face the
-// room in the editor. They stand in front of the wall with their back at the piece's local -z, so
-// `pos` sits half its depth into the room from the wall's inner face.
-export const WALL_FURNITURE = ['showerHead', 'showerGlass'];
+// house3d: wall-mounted pieces (a shower head) snap to a wall and face the room in the editor. They
+// stand in front of the wall with their back at the piece's local -z, so `pos` sits half its depth
+// into the room from the wall's inner face. A glass shower door is deliberately freestanding: it
+// is placed and turned like a floor piece (a screen between the shower and the room), so it is not
+// in this list.
+export const WALL_FURNITURE = ['showerHead'];
 
 // The head's diameter and the depth the arm and head need, so footprint() and the builder agree.
 function showerHeadWidth(width) {
