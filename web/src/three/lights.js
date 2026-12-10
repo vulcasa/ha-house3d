@@ -538,7 +538,9 @@ export class LightUnit {
     const f = fixtures[cfg.type](cfg, H);
 
     this.group = new THREE.Group();
-    this.group.position.set(cfg.pos[0], 0, cfg.pos[1]);
+    // house3d (raised floors): a room's platform lifts the fixture as a whole; its own y still
+    // means "above the floor".
+    this.group.position.set(cfg.pos[0], cfg.floorY || 0, cfg.pos[1]);
     this.group.rotation.y = THREE.MathUtils.degToRad(cfg.rot || 0);
 
     this.model = new THREE.Group();

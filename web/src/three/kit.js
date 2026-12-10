@@ -132,6 +132,13 @@ const FLOORS = {
 
 const floorMaterials = new Map();
 
+// house3d: the visible side / step of a raised floor. A solid tone per floor kind, so the step
+// reads as the edge of the platform instead of a stretched floor texture.
+const STEP_COLOR = { oak: '#8a6f52', walnut: '#5e4638', tile: '#8f959c', stone: '#6c727a' };
+export function floorStepMaterial(kind) {
+  return mat(STEP_COLOR[FLOORS[kind] ? kind : 'oak'], { rough: 0.9 });
+}
+
 export function floorMaterial(kind) {
   const name = FLOORS[kind] ? kind : 'oak';
   if (!floorMaterials.has(name)) {

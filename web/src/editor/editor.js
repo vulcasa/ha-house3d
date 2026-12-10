@@ -3,7 +3,7 @@
 // real devices. On a phone the same pieces are laid out for a finger: the plan fills the
 // screen, the inspector is a sheet from the bottom, pinch zooms and drag pans.
 import editorCss from './editor.css?inline';
-import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES } from '../config.js';
+import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES, clampFloorRaise } from '../config.js';
 import { createWorld } from '../three/world.js';
 import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
 import { h, clamp } from '../ui/dom.js';
@@ -460,6 +460,26 @@ export async function bootEditor(root, options = {}) {
   const levelName = (id) => levelList().find((l) => l.id === id)?.name || id;
   const roomLevel = (id) => doc.rooms.find((r) => r.id === id)?.level ?? firstLevel();
   const levelRooms = (id = level) => doc.rooms.filter((r) => (r.level ?? firstLevel()) === id);
+  // house3d: a room's floor can be raised (floorRaise, metres). The value is kept in the raw plan;
+  // everything that has to be drawn or typed is clamped through these helpers, so an invalid value
+  // from an old file can never put the floor through the ceiling.
+  const levelWallHeight = (id) => {
+    const raw = levelList().find((l) => l.id === id)?.wallHeight ?? doc.wallHeight;
+    const h = Number(raw);
+    return Number.isFinite(h) && h > 0 ? h : 2.6;
+  };
+  const roomRaise = (r) => clampFloorRaise(Number(r?.floorRaise) || 0, levelWallHeight(r?.level ?? firstLevel()));
+  const raiseAtPoint = ([px, pz], lid = level) => {
+    let best = 0;
+    for (const r of doc.rooms) {
+      if ((r.level ?? firstLevel()) !== lid) continue;
+      const [x, z, w, d] = r.rect;
+      if (px >= x - 1e-6 && px <= x + w + 1e-6 && pz >= z - 1e-6 && pz <= z + d + 1e-6) best = Math.max(best, roomRaise(r));
+    }
+    return best;
+  };
+  // What the furniture under a lamp stands on: its top already includes the raised floor it is on.
+  const furnitureRaise = (f) => raiseAtPoint(f.pos, f.level ?? level);
   // The floor an item is on; null for a scene, which is for the whole home.
   function levelOf(kind, item) {
     if (kind === 'light' || kind === 'ac') return roomLevel(item.room);
@@ -1557,10 +1577,17 @@ export async function bootEditor(root, options = {}) {
       const [x, z, w, d] = r.rect;
       const main = doc.rooms.find((m) => m.id === groupOf(r)) || r;
       const united = grouped.has(r.id);
+      const raise = roomRaise(r);
+      const inset = Math.min(0.12, Math.min(w, d) / 6);
       kids.push(sv('g', { class: `p-room${united ? ' united' : ''}${main.active === false ? ' inactive' : ''}${isSel('room', i) ? ' sel' : ''}${isMulti('room', i) ? ' multi' : ''}`, 'data-kind': 'room', 'data-index': i },
         // With a floor-plan image under them, rooms are drawn translucent: the image stays under
         // the rooms (z-order) but remains visible through their floors, which is the point of tracing.
         sv('rect', { x, y: z, width: w, height: d, fill: FLOOR_FILL[main.floor] || FLOOR_FILL.oak, 'fill-opacity': ul && !ul.hidden ? 0.5 : null }),
+        // house3d: a raised floor shows as a dashed inset line and a note, so the step is visible
+        // while editing; the inspector keeps the actual value.
+        raise > 0.001 ? sv('g', { class: 'p-raise' },
+          sv('rect', { x: x + inset, y: z + inset, width: Math.max(0.01, w - inset * 2), height: Math.max(0.01, d - inset * 2), class: 'p-raise-line' }),
+          svText({ x: x + inset + 0.06, y: z + inset + 0.26, class: 'p-raise-label' }, tf('Raised {h} m', { h: fix(raise) }))) : null,
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 - 0.02, class: 'p-label' }, r.name || r.id),
         r.partOf ? null : svText({ x: x + w / 2, y: z + d / 2 + 0.3, class: 'p-dim' }, `${fix(w)} × ${fix(d)}`),
         isSel('room', i) ? svText({ x: x + w / 2, y: z + d / 2 + 0.66, class: 'p-area' }, tf('{area} m²', { area: m2(roomArea(r)) })) : null));
@@ -2138,6 +2165,49 @@ export async function bootEditor(root, options = {}) {
   const text = () => h('input', { type: 'text', spellcheck: 'false' });
   const choice = (options) => h('select', options.map((o) => (Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))));
 
+  // house3d: a room's raised floor. It edits live while the value is valid, and clamps (with a
+  // warning) only when the field is committed, so typing "1.25" does not fight the cap on "1".
+  function raisedFloorField(item) {
+    const H = levelWallHeight(item.level ?? firstLevel());
+    const cap = Math.max(0, H - 0.05);
+    const input = h('input', { type: 'number', min: 0, max: fix(cap), step: 0.05, inputmode: 'decimal' });
+    input.value = item.floorRaise ?? '';
+    const save = (value) => {
+      snapshot(`floorRaise${sel.index}`);
+      if (value > 0) item.floorRaise = fix(value);
+      else delete item.floorRaise;
+    };
+    input.addEventListener('input', () => {
+      if (input.validity?.badInput) return; // "-" or "e" on the way to a number: wait for commit
+      const raw = input.value.trim();
+      if (raw === '') {
+        if (item.floorRaise != null) { save(0); touch({ inspector: false }); }
+        return;
+      }
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value < 0 || value >= H) return;
+      save(value);
+      touch({ inspector: false });
+    });
+    input.addEventListener('change', () => {
+      if (input.validity?.badInput) {
+        input.value = item.floorRaise ?? '';
+        toast('Enter a number of metres', true);
+        return;
+      }
+      const raw = input.value.trim();
+      if (raw === '') return;
+      const value = Number(raw);
+      if (Number.isFinite(value) && value >= 0 && value < H) return;
+      const used = clampFloorRaise(value, H);
+      save(used);
+      input.value = used > 0 ? fix(used) : '';
+      toast(tf('Raised floor must be between 0 and {h} m; using {v} m', { h: fix(cap), v: fix(used) }), true);
+      touch();
+    });
+    return h('label.field', h('span', 'Raised floor, m'), input);
+  }
+
   const prop = (obj, key, fallback) => ({ get: () => obj[key] ?? fallback, set: (v) => { obj[key] = v; } });
   const at = (obj, key, i) => ({ get: () => obj[key][i], set: (v) => { obj[key][i] = v; } });
   const optional = (obj, key) => ({
@@ -2241,6 +2311,16 @@ export async function bootEditor(root, options = {}) {
       head('Home', 'Global settings of this plan');
       doc.camera ||= { azimuth: 34, elevation: 47 };
       if (isPhone) nodes.push(section('Real devices', links.sidebarRow(false, () => select({ kind: 'connections' }))));
+      // house3d: the phone/panel layout has no header buttons, so Import/Export live here, in the
+      // Home settings the bottom "Home" tool opens. They call the same functions as the desktop
+      // header: exportPlan()/download(), and importPlan() (validated, one undo step, dirty).
+      if (isPhone) {
+        nodes.push(section('Plan files',
+          h('div.fields',
+            h('button.btn', { onclick: importPlan }, icon('folder', 14, 2.2), 'Import…'),
+            h('button.btn', { onclick: exportPlan }, icon('download', 14, 2.2), 'Export…')),
+          h('p.note', 'Export downloads the plan you are editing. Import replaces it — one undo step, and it is only saved when you press Save.')));
+      }
       nodes.push(underlaySection(),
         section('Building',
         row(bind('Wall height, m', number(0.1), { ...prop(doc, 'wallHeight', 2.6), parse: parseNum }),
@@ -2386,6 +2466,8 @@ export async function bootEditor(root, options = {}) {
           list.length > 1 ? bind('On floor', choice(list.map((l) => [l.id, l.name])), {
             get: () => item.level ?? firstLevel(), set: (v) => moveRoomToLevel(sel.index, v), event: 'change',
           }) : null),
+        raisedFloorField(item),
+        h('p.note', 'Raised floor: this room’s floor, the furniture in it and the lamps and devices that stand on the floor move up by this much. Walls, wall plates, air conditioners and ceiling fittings stay where they are.'),
         h('div.fields',
           h('button.btn', { onclick: () => splitRoom(sel.index) }, icon('split', 14, 2.2), 'Split in two'),
           h('button.btn', { onclick: duplicate }, icon('duplicate', 14, 2.2), 'Duplicate'))),
@@ -2410,7 +2492,7 @@ export async function bootEditor(root, options = {}) {
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
         ...(() => {
           if (!RESTING[item.type]) return [];
-          const s = surfaceUnder(item.pos, doc.furniture);
+          const s = surfaceUnder(item.pos, doc.furniture, item.level ?? level, furnitureRaise);
           return [
             bind('Sit on the furniture under it', h('input', { type: 'checkbox' }), {
               get: () => item.ySnap !== false, set: (on) => { if (on) delete item.ySnap; else item.ySnap = false; }, event: 'change',

@@ -24,6 +24,8 @@ export const hasFixedColour = (l) => LED_TYPES.includes(l.type) && !(l.type === 
 export const ledState = (l) => (typeof l.led === 'string' && /^#[0-9a-f]{6}$/i.test(l.led)
   ? { color: l.led } : { temp: Number.isFinite(l.led) ? Math.min(6500, Math.max(2200, l.led)) : 3000, color: null });
 export const DEVICE_TYPES = ['ceilingFan', 'fan', 'tv', 'soundbar', 'speaker', 'appliance', 'washer', 'dryer', 'fridge', 'presence', 'bike', 'floorFan'];
+// house3d: fixtures that stand on the floor, so a room's raised floor lifts the whole model.
+const FLOOR_FIXTURES = new Set(['floor', 'floorFan', 'fan', 'appliance', 'washer', 'dryer', 'fridge', 'bike']);
 const PLATE_Y = { switch: 1.2, outlet: 0.3 };
 
 // house3d: furniture tops (metres, matching three/furniture.js) that small devices stand on.
@@ -39,8 +41,11 @@ const SURFACE_W = { nightstand: 0.46, fridge: 0.7, coffeeTable: 1.1, tv: 1.7, tv
 // Devices that rest on a surface, and how high their own "y" sits above it.
 export const RESTING = { presence: () => 0.025, soundbar: () => 0.035, tv: (l) => 0.03 + (l.length ?? 1.25) * 0.29, table: () => 0, appliance: () => 0, speaker: () => 0.1, floorFan: () => 0 };
 
-/** The highest furniture top under a point: { type, top } or null. Rotated footprints count. */
-export function surfaceUnder([px, pz], furniture = [], level = null) {
+/** The highest furniture top under a point: { type, top } or null. Rotated footprints count.
+ *  house3d: `raiseOf(f)` gives a piece's raised floor (normalize passes it while the plan is still
+ *  raw; a normalized config already carries it as `f.y`), so a table on a raised platform is
+ *  reported at the height a lamp on it really stands. */
+export function surfaceUnder([px, pz], furniture = [], level = null, raiseOf = null) {
   let best = null;
   for (const f of furniture) {
     if (!(f.type in SURFACE_TOP) || !Array.isArray(f.pos) || (level && f.level && f.level !== level)) continue;
@@ -52,7 +57,8 @@ export function surfaceUnder([px, pz], furniture = [], level = null) {
     const lx = dx * Math.cos(t) - dz * Math.sin(t);
     const lz = dx * Math.sin(t) + dz * Math.cos(t);
     if (Math.abs(lx) > w / 2 || Math.abs(lz) > d / 2) continue;
-    const top = typeof SURFACE_TOP[f.type] === 'function' ? SURFACE_TOP[f.type](f) : SURFACE_TOP[f.type];
+    const base = typeof SURFACE_TOP[f.type] === 'function' ? SURFACE_TOP[f.type](f) : SURFACE_TOP[f.type];
+    const top = base + (raiseOf ? raiseOf(f) : (Number.isFinite(f.y) ? f.y : 0));
     if (!best || top > best.top) best = { type: f.type, top };
   }
   return best;
@@ -147,6 +153,18 @@ export const FLOOR_KINDS = ['oak', 'walnut', 'tile', 'stone'];
 // their room's. Without "levels" (or without "level" on an item) everything is on the first.
 export const SLAB = 0.3; // thickness of the floor between two levels, metres
 
+// house3d: a room's floor can be raised (a bay window, a step-up platform). "floorRaise" is in
+// metres, default 0, and must stay below the level's wall height: the walls start at the level
+// floor and keep their full height, so a floor level with the ceiling would leave no room.
+export const RAISE_GAP = 0.05; // metres a raised floor must stay under the wall height
+
+/** A raise clamped to what a room whose walls are `wallHeight` tall can hold (0 when unknown). */
+export function clampFloorRaise(value, wallHeight = 2.6) {
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  return Math.min(v, Math.max(0, (Number.isFinite(wallHeight) ? wallHeight : 2.6) - RAISE_GAP));
+}
+
 export function levelsOf(raw) {
   const list = Array.isArray(raw?.levels) ? raw.levels.filter((l) => l && typeof l.id === 'string' && l.id) : [];
   return list.length ? list : [{ id: 'main', name: 'Ground floor' }];
@@ -175,6 +193,7 @@ const WARNING_TEXT = {
   unknownFloorKind: 'Room "{name}" has an unknown floor "{floor}"; using oak.',
   unknownOpeningType: 'Opening {n} has an unknown type "{type}"; drawing it as a door.',
   unknownAcWall: 'Air conditioner "{name}" has an unknown wall "{wall}"; putting it on the north wall.',
+  floorRaiseInvalid: 'Room "{name}" has an invalid raised floor ({value} m); using {used} m.',
   underlayIgnored: 'The floor-plan image could not be used (not an image data URL, over 1.5 MB, or missing its size), so it is left out.',
 };
 export function warningText(warning) {
@@ -270,6 +289,11 @@ export function normalize(raw) {
   // rooms with "partOf": "<main room id>". A part is drawn as floor of the main room, no wall
   // is drawn between the two, and lights use the main room's id. `rooms` has one entry per
   // main room (its bounding box); `roomParts` has every rectangle with its main room's id.
+  // A part keeps its own `raise`, which is how a bay window is one room with a step-up alcove.
+  // house3d: a room's floor can be raised (a bay window, a step-up platform). Normalize clamps it
+  // below its level's wall height so the 3D model always has walls and a ceiling, and warns when a
+  // plan asked for something it cannot draw exactly.
+  const roomWallHeight = (levelId) => levels.find((l) => l.id === levelId)?.wallHeight ?? wallHeight;
   const roomParts = [];
   const rawRooms = raw.rooms.map((r) => {
     unique(r.id, 'A room');
@@ -281,8 +305,22 @@ export function normalize(raw) {
     if (r.floor != null && !FLOOR_KINDS.includes(r.floor)) {
       warn('unknownFloorKind', { name: r.name || r.id, floor: String(r.floor) });
     }
+    const level = levelOf(r, t('Room "{id}"', { id: r.id }));
+    const H = roomWallHeight(level);
+    let raise = 0;
+    if (r.floorRaise != null && r.floorRaise !== '') {
+      const value = Number(r.floorRaise);
+      const cap = Math.max(0, H - RAISE_GAP);
+      if (Number.isFinite(value) && value >= 0 && value < H) raise = value;
+      else {
+        raise = Number.isFinite(value) ? Math.min(Math.max(value, 0), cap) : 0;
+        warn('floorRaiseInvalid', { name: r.name || r.id, value: Number.isFinite(value) ? value : String(r.floorRaise),
+          used: Math.round(raise * 100) / 100 });
+      }
+    }
+    raise = Math.round(raise * 1000) / 1000;
     return { id: r.id, partOf: r.partOf || null, name: r.name || r.id, x, z, w, d,
-      floor, level: levelOf(r, t('Room "{id}"', { id: r.id })), hidden: r.hidden === true, active: r.active !== false,
+      floor, level, raise, hidden: r.hidden === true, active: r.active !== false,
       showHuman: r.showHuman !== false };
   });
   const mains = new Map(rawRooms.filter((r) => !r.partOf).map((r) => [r.id, r]));
@@ -293,7 +331,7 @@ export function normalize(raw) {
     // delete the part from its own floor without a word.
     need(!r.partOf || main.level === r.level, t('Room "{id}" is part of "{main}", which is on another floor', { id: r.id, main: r.partOf }));
     roomParts.push({ id: main.id, part: r.id, name: main.name, x: r.x, z: r.z, w: r.w, d: r.d,
-      floor: r.partOf ? main.floor : r.floor, level: main.level, active: main.active });
+      floor: r.partOf ? main.floor : r.floor, level: main.level, active: main.active, raise: r.raise });
   }
   const rooms = [...mains.values()].map((m) => {
     const ps = roomParts.filter((p) => p.id === m.id);
@@ -302,8 +340,20 @@ export function normalize(raw) {
     const maxX = Math.max(...ps.map((p) => p.x + p.w));
     const maxZ = Math.max(...ps.map((p) => p.z + p.d));
     return { id: m.id, name: m.name, x: minX, z: minZ, w: maxX - minX, d: maxZ - minZ, floor: m.floor, level: m.level, hidden: m.hidden,
-      active: m.active, showHuman: m.showHuman };
+      active: m.active, showHuman: m.showHuman, raise: m.raise };
   });
+  // The raise in force at a point: the highest of the room rectangles under it (a piece that
+  // straddles the step stands on the higher side, which is the predictable choice on a plan).
+  const raiseAt = ([px, pz], levelId = null) => {
+    let best = 0;
+    for (const p of roomParts) {
+      if (levelId && p.level !== levelId) continue;
+      if (px >= p.x - 1e-6 && px <= p.x + p.w + 1e-6 && pz >= p.z - 1e-6 && pz <= p.z + p.d + 1e-6) {
+        best = Math.max(best, p.raise || 0);
+      }
+    }
+    return best;
+  };
   const roomIds = new Set(rooms.map((r) => r.id));
   const mainOf = new Map(rawRooms.map((r) => [r.id, r.partOf || r.id])); // a part's lamps belong to its main room
   const roomLevel = new Map(rooms.map((r) => [r.id, r.level]));
@@ -335,7 +385,7 @@ export function normalize(raw) {
       rot: item.rot || 0,
       capabilities: item.capabilities || [], // plain smart plugs: on/off only
       level: roomLevel.get(item.room),
-      ...house3dKind(item),
+      ...house3dKind(item, roomLevel.get(item.room)),
     };
   });
   // Dumb devices must name a real plate or lamp as their power source.
@@ -346,11 +396,14 @@ export function normalize(raw) {
   }
 
   // house3d: what a light entry really is (lamp, wall plate or dumb device), and where a plate sits.
-  function house3dKind(l) {
+  // Fixtures that stand on the floor get `floorY` (the room's raised floor); the model is lifted as
+  // a whole, so its own y stays "above the floor". Wall plates, ACs and ceiling fittings get none.
+  function house3dKind(l, level) {
     const plate = PLATE_TYPES.includes(l.type);
     const linked = Boolean(l.link?.id || l.tuya?.deviceId);
     const out = { plate, dumb: !plate && !linked && (Boolean(l.poweredBy) || DEVICE_TYPES.includes(l.type)),
       device: DEVICE_TYPES.includes(l.type), poweredBy: l.poweredBy || null };
+    const raise = raiseAt(l.pos, level);
     if (plate) {
       out.capabilities = [];
       const at = snapToWall(l.pos, roomParts.filter((r) => r.id === l.room), openings);
@@ -362,11 +415,17 @@ export function normalize(raw) {
     if (l.type === 'washer') out.color = l.color || '#9cc8ff';   // running: a cool-lit drum
     if (l.type === 'dryer') out.color = l.color || '#ffb27a';    // running: a warm one
     if (l.type === 'bike') out.color = l.color || '#5dff9a';     // charging: the battery's LEDs
-    // Standing on furniture: sit on its top (unless the plan says "ySnap": false).
+    // Standing on furniture: sit on its top (unless the plan says "ySnap": false). The top already
+    // includes the furniture's own raised floor, so these devices are not lifted a second time.
     if (RESTING[l.type] && l.ySnap !== false) {
-      const s = surfaceUnder(l.pos, raw.furniture || [], l.level);
+      const s = surfaceUnder(l.pos, raw.furniture || [], level, (f) => raiseAt(f.pos, level));
       if (s) { out.surface = s; out.y = Math.round((s.top + RESTING[l.type](l)) * 1000) / 1000; }
     }
+    // Floor-standing fixtures, and a table lamp / speaker without furniture to stand on. A piece
+    // already resting on furniture keeps the furniture's top (which includes its raised floor);
+    // lifting it again would double the raise.
+    const feet = FLOOR_FIXTURES.has(l.type) || (l.type === 'table' || l.type === 'speaker');
+    if (feet && !out.surface && raise > 0) out.floorY = raise;
     return out;
   }
 
@@ -395,7 +454,13 @@ export function normalize(raw) {
     const level = levelOf(f, t('Furniture #{n}', { n: i + 1 }));
     // Stairs climb to the floor above unless told otherwise.
     const H = levels.find((l) => l.id === level).wallHeight;
-    return f.type === 'stairs' && f.height == null ? { ...f, level, height: H + SLAB } : { ...f, level };
+    const item = f.type === 'stairs' && f.height == null ? { ...f, level, height: H + SLAB } : { ...f, level };
+    // house3d: furniture stands on its room's raised floor (stairs stay anchored to the level floor,
+    // so a landing keeps lining up with the floor above). An explicit "y" is already a height above
+    // that floor and is left alone.
+    const raise = Array.isArray(f.pos) ? raiseAt(f.pos, level) : 0;
+    if (raise > 0 && f.type !== 'stairs' && f.y == null) item.y = raise;
+    return item;
   });
 
   const box = (rs) => ({

@@ -648,6 +648,12 @@ html.ios.mode-editor body { background: var(--bg); }
 .area-line { margin: 0 2px 10px; font-size: 13px; font-weight: 650; color: #8fbaff; font-variant-numeric: tabular-nums; }
 .editor.phone .area-line { font-size: 15px; margin-bottom: 14px; }
 
+/* house3d: a raised floor (floorRaise) shows as a dashed inset and a small note on the plan. */
+.p-raise { pointer-events: none; }
+.p-raise-line { fill: none; stroke: #ffcf7a; stroke-width: 0.035; stroke-dasharray: 0.12 0.08; opacity: 0.85; }
+.p-raise-label { font: 650 0.21px -apple-system, system-ui, sans-serif; fill: #ffcf7a; text-anchor: start; }
+.p-room.inactive .p-raise-line, .p-room.inactive .p-raise-label { opacity: 0.45; }
+
 /* house3d: the secondary selection (Shift / ⌘-click) reads as a dashed highlight on the plan and
    a tinted row in the list, so it is clear the primary item still owns the inspector. */
 .p-room.multi rect { stroke: #7fb0ff; stroke-width: 0.09; stroke-dasharray: 0.18 0.1; }

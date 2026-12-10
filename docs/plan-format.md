@@ -16,6 +16,7 @@ Every item is centred on `pos` (`[x, z]` metres, x east, z south) and faces +z b
 | Field | On | Meaning |
 |---|---|---|
 | `partOf: "<room id>"` | room | Another rectangle of that room (L-shapes); no wall between them. |
+| `floorRaise: 0.45` | room | Raises this rectangle's floor by that many metres (default 0, below the room's wall height); see [Raised floors](#raised-floors). |
 | `active: false` | room | Not part of the smart home: dimmed in 3D (furniture still shows), left out of the room filter. |
 | `hidden: true` | room | Kept out of the room filter (closets…). |
 | `showHuman: false` | room | Presence sensors in this room draw no figure. |
@@ -32,6 +33,29 @@ Every item is centred on `pos` (`[x, z]` metres, x east, z south) and faces +z b
 | `ySnap: false` | small devices | Don't sit on the furniture underneath (soundbars, table lamps, speakers do by default). |
 | `type: "thermostat"` | ac | A wall screen instead of a split AC. |
 | `underlay: { src, x, z, w, h, opacity, hidden, locked }` | plan | A photo or scan of the real floor plan, drawn under the rooms to trace over. `x`/`z` is its top-left corner and `w`/`h` its size in metres; `src` is an image data URL (JPEG/PNG/WebP/GIF, at most 1.5 MB decoded), so the picture travels inside the plan and through Home Assistant's config store. `opacity` is 0.05–1 (default 0.55), `hidden` hides it, `locked` protects it from replace/fit/calibrate. Optional and additive: older plans have none, readers that don't know the field ignore it, and a broken one is dropped with a warning. |
+
+## Raised floors
+
+`floorRaise` (metres, default 0) turns one room rectangle into a platform: a bay window, a
+step-up alcove, a raised floor in front of a window. A room made of `partOf` rectangles keeps one
+value per rectangle, so the bay can be part of the living room and still be raised on its own.
+
+- **Validation:** finite and `0 <= floorRaise <` the level's wall height. `normalize()` clamps
+  anything else to `wallHeight - 0.05` (or 0 for a negative / non-numeric value) and reports a
+  warning, so a broken plan still opens and stays saveable.
+- **What is raised:** the floor surface, everything that stands on it — furniture (stairs stay
+  anchored to the level floor so a landing keeps lining up), floor lamps, floor/pedestal fans,
+  table lamps and speakers without furniture, and the floor-standing devices (washer, dryer,
+  fridge, e-bike, appliance).
+- **What is not:** walls (they start at the level floor and keep their full height), the ceiling,
+  wall plates (`switch` / `outlet`), ACs and thermostats, and ceiling fittings (`ceiling`,
+  `pendant`, `spots`, `strip`, `ceilingFan`). Doors and windows live in the walls and do not move.
+- **3D:** the platform's side is the visible step; its top is the room's normal floor texture.
+- **Editor:** the inspector's "Raised floor, m" field is the source of truth; the plan shows a
+  dashed inset and a "Raised … m" note on every raised rectangle.
+- **Other tools:** `tools/check_plan.py` adds the raise where height matters (tall furniture in
+  front of a window, a plate hidden behind furniture). It still reports plan-view overlaps: a
+  raised floor does not free the same footprint at another height for another piece.
 
 ## Found automatically (nothing to configure)
 

@@ -1,6 +1,6 @@
 // Turns the rooms + openings of a plan into floors, walls and windows.
 import * as THREE from 'three';
-import { box, mat, at, floorMesh } from './kit.js';
+import { box, mat, at, floorMesh, floorStepMaterial } from './kit.js';
 import { SLAB } from '../config.js';
 
 const EXT_T = 0.2;   // exterior wall thickness
@@ -137,7 +137,18 @@ export function buildHouse(config, level = config.levels[0]) {
   }
 
   for (const room of rooms) {
+    // house3d: a raised floor (floorRaise) is a platform inside the room: the floor surface moves
+    // up, the platform's side gives the visible step, and the walls keep starting at the level
+    // floor and their full height (they are built below, untouched).
+    const raise = Math.max(0, Math.min(Number(room.raise) || 0, H - 0.05));
+    if (raise > 0.001) {
+      const platform = box(room.w, raise - 0.004, room.d, floorStepMaterial(room.floor), { r: 0 });
+      at(platform, room.x + room.w / 2, 0, room.z + room.d / 2);
+      platform.receiveShadow = true;
+      group.add(platform);
+    }
     const floor = floorMesh(room, room.floor);
+    floor.position.y = raise;
     floor.userData = { kind: 'room', id: room.id };
     floors.push(floor);
     group.add(floor);

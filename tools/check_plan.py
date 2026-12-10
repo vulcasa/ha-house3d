@@ -16,6 +16,8 @@ Geometry it relies on (read from the app, keep in sync):
   * web/src/three/lights.js: device models (sizes in DEVICE_SIZE), also facing +z.
   * web/src/config.js normalize(): run with node on the plan, so plates come back snapped to their
     wall and resting devices (TV, soundbar, table lamp, speaker...) with the furniture they stand on.
+    Raised floors (`floorRaise`, metres) come back on roomParts as `raise`; furniture there carries
+    their `y`, and floor-standing devices their `floorY`.
 
 Rules (the ones from the brief, plus a few that follow from the same code):
   1. Furniture lies inside its room with >= 0.06 m from every wall face. Wall-mounted pieces
@@ -39,6 +41,10 @@ What this cannot check (judged on the rendered images instead): whether a room l
 empty, whether lamps light the right places, whether names are generic, and the exact outline of
 organic models (plant leaves can spread past their 0.45 m footprint). Facing is measured between
 centres, so a seat that faces the TV's end rather than its middle still passes within 30 deg.
+Raised floors (`floorRaise`) lift the furniture and floor-standing devices in that room but not
+their x/z: two pieces still cannot share a footprint, so plan-view overlaps are reported as before.
+The raise is added where height matters (a tall piece in front of a window, a wall plate hidden
+behind furniture).
 """
 import json
 import math
@@ -220,6 +226,14 @@ class Building:
             if p['x'] < pt[0] < p['x'] + p['w'] and p['z'] < pt[1] < p['z'] + p['d']:
                 return p['id']
         return None
+
+    def raise_at(self, pt):
+        """The raised floor under a point (floorRaise, metres); the highest part wins, like config.js."""
+        best = 0.0
+        for p in self.parts:
+            if p['x'] - 1e-6 <= pt[0] <= p['x'] + p['w'] + 1e-6 and p['z'] - 1e-6 <= pt[1] <= p['z'] + p['d'] + 1e-6:
+                best = max(best, float(p.get('raise') or 0))
+        return best
 
     def parts_of(self, room):
         return [p for p in self.parts if p['id'] == room]
@@ -444,9 +458,9 @@ def check(plan_path):
 
     # wall plates: on a wall of their room (normalize() snaps them only from within 0.6 m), not in a
     # door / window gap, not behind a tall piece standing against that wall
-    tall = [(lab2, poly2, room2, HEIGHT[t2](f2) if t2 in HEIGHT else 0.9) for lab2, t2, poly2, room2, f2 in items
+    tall = [(lab2, poly2, room2, (HEIGHT[t2](f2) if t2 in HEIGHT else 0.9) + B.raise_at(f2['pos'])) for lab2, t2, poly2, room2, f2 in items
             if t2 in HEIGHT or t2 in WALL_MOUNTED]
-    tall += [(lab2, poly2, room2, DEVICE_HEIGHT[t2]) for lab2, t2, poly2, room2, _ in devices if t2 in DEVICE_HEIGHT]
+    tall += [(lab2, poly2, room2, DEVICE_HEIGHT[t2] + B.raise_at(l['pos'])) for lab2, t2, poly2, room2, l in devices if t2 in DEVICE_HEIGHT]
     for lab, l in plates:
         x, z = l['pos']
         on_wall = [w for w in B.walls(l['room']) if w['kind'] != 'same'
@@ -633,10 +647,10 @@ def check(plan_path):
                 # only the headboard is tall; it is tall towards this wall if the bed's back is to it
                 if not (abs(fr[1]) > 0.99 if horizontal else abs(fr[0]) > 0.99):
                     h = 0.55
-            cands.append((lab, poly, h))
-        cands += [(lab, poly, DEVICE_HEIGHT[t]) for lab, t, poly, room, l in devices if t in DEVICE_HEIGHT]
+            cands.append((lab, poly, h + B.raise_at(f['pos'])))
+        cands += [(lab, poly, DEVICE_HEIGHT[t] + B.raise_at(l['pos'])) for lab, t, poly, room, l in devices if t in DEVICE_HEIGHT]
         cands += [(f"light {l['id']} (tv)", polygon(l['pos'], (l.get('length') or 1.25) / 2, -0.02, 0.02, l.get('rot', 0)),
-                   l.get('y', 0.95) + (l.get('length') or 1.25) * 0.29) for l in lights if l['type'] == 'tv']
+                   l.get('y', 0.95) + (l.get('length') or 1.25) * 0.29 + B.raise_at(l['pos'])) for l in lights if l['type'] == 'tv']
         for lab, poly, h in cands:
             if h <= o['sill'] + 0.1:
                 continue

@@ -878,6 +878,18 @@ const ZH = {
   'Copies just this item to that floor, at the same coordinates. The copy is not linked to the same device.': '只把该对象复制到目标楼层的相同坐标。副本不会连接到相同设备。',
   '{name} copied to {floor}': '{name} 已复制到{floor}',
   'No room on {name} at that spot; draw one first': '{name}在该位置没有房间；请先画一个',
+  // --- raised floors (bay windows) and plan files in the phone/panel layout ---
+  'Plan files': '户型文件',
+  'Export downloads the plan you are editing. Import replaces it — one undo step, and it is only saved when you press Save.':
+    '导出会下载当前编辑的户型；导入会替换当前户型（可一步撤销，按“保存”前不会写入）。',
+  'Raised floor, m': '地面抬高（米）',
+  'Raised floor: this room’s floor, the furniture in it and the lamps and devices that stand on the floor move up by this much. Walls, wall plates, air conditioners and ceiling fittings stay where they are.':
+    '抬高地面：本房间的地面、其中的家具以及立在地面上的灯具和设备会整体升高；墙体、墙壁开关、空调和吊顶设备保持不变。',
+  'Raised {h} m': '抬高 {h} 米',
+  'Raised floor must be between 0 and {h} m; using {v} m': '地面抬高必须在 0 到 {h} 米之间；已改用 {v} 米',
+  'Enter a number of metres': '请输入以米为单位的数字',
+  'Room "{name}" has an invalid raised floor ({value} m); using {used} m.':
+    '房间“{name}”的地面抬高值“{value}”无效；已改用 {used} 米。',
   '{n} selected': '已选 {n} 项',
   'Shift- or ⌘-click adds and removes items. Drag any selected item to move them all; Delete removes them all in one step.': '按住 Shift 或 ⌘ 点击可加入/移出选择。拖动任一选中项会一起移动；按 Delete 一次性删除全部。',
   'That is on another floor': '该对象在其他楼层',
