@@ -437,6 +437,17 @@ overruled with one line.
     no sprite anywhere near the sun (35 sprites, only the north "N" marker visible, the rest hidden
     lamp timers), so the sun disc is still absent as intended and was not re-added.
 
+49. **SPA navigation keeps one 3D world.** Home Assistant builds a new card on every return
+    (it does not reuse the element); the new host adopts the running `#app`, router, styles and
+    observers, and the old host may no longer stop the loop. The first mount also publishes
+    `__HOUSE_ROUTER__` now that mounting goes through the same `#activate()` path.
+50. **Raised floors are a room property** (`floorRaise`): platform + step in 3D, floor furniture and
+    devices lifted, walls/ceilings/openings unchanged; plan view shows a dashed inset and the height.
+51. **Devices are not all lamps.** `vacuum` and `curtain` keep their own plan fields (`dock`, `mode`,
+    `length`, `height`) and HA domains (`vacuum.*`, `cover.*`), but stay out of All on/off and the
+    lights count. Laundry stacking is `stackedOn` on the upper unit; only its height comes from the
+    stack, positions stay independent.
+
 ## Definition of done (personal product line)
 
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;

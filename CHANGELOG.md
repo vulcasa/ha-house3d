@@ -20,6 +20,19 @@ First HACS-ready build of the product-line fork.
   lower lamp glare (measured −41% mean luminance at night).
 - M6.1 acceptance 12/12 on the disposable HA sandbox ([docs/M6-REPORT.md](docs/M6-REPORT.md)).
 
+## v0.2.3 — 2026-12-10
+
+- **Plan files in the phone/panel editor**: Home → 户型文件 → 导入/导出, same JSON as the desktop buttons.
+- **Raised floors per room** (`floorRaise`, metres): bay windows and platforms get a real step; floor
+  furniture and devices rise with the platform, walls/ceilings/doors stay put.
+- **Robot vacuum** (`vacuum.*`) and **motorised curtains** (`cover.*`, modes center/left/right) with
+  3D models, animations, tiles/sheets and editor inspectors.
+- **Bathroom furniture**: wall-mounted shower head and transparent shower glass door.
+- **Stacked washer/dryer** (`stackedOn`): the dryer sits on the washer on a 2 cm kit.
+- **Dashboard switching**: returning to House 3D inside Home Assistant no longer needs a refresh; the
+  new card adopts the running viewer. The first mount also publishes the editor router again.
+- check_plan knows the new furniture/device types and stacked pairs.
+
 ## v0.2.2 — 2026-12-09
 
 - **First save on a HACS install works.** The hidden `house3d-data` / `house3d-scans` dashboards
