@@ -90,6 +90,14 @@ function injectStyles(host) {
   }
 }
 
+// house3d: Home Assistant tears a dashboard's cards down when the user leaves the dashboard and
+// builds NEW elements when they come back (same element reuse is not guaranteed). main.js can only
+// boot once per page, so the new card must adopt the running #app instead of asking for a second
+// 3D world: otherwise it creates an empty #app, start() is a no-op, and the stage stays black.
+let liveApp = null;
+let liveHost = null;
+let liveMounted = false; // main.js has been imported for liveApp
+
 class House3DPanel extends HTMLElement {
   #hass = null;
   #app = null;
@@ -103,6 +111,7 @@ class House3DPanel extends HTMLElement {
   #langBar = null;
   #langOff = null;
   #mirror = null;
+  #mirrorFn = null;
 
   set hass(hass) {
     this.#hass = hass || null;
@@ -128,7 +137,7 @@ class House3DPanel extends HTMLElement {
     // Also on a reconnect: Home Assistant may move the card to another shadow root, and the
     // stylesheet copy has to exist in the root that holds it now.
     injectStyles(this);
-    if (this.#started) return;
+    if (this.#started) { this.#activate(); return; }
     this.#started = true;
     // `panel_custom` (embed_iframe: false) puts the element directly under <ha-panel-custom>,
     // whose height is auto; without a height the viewer is a 0 px strip. A dashboard card lives
@@ -138,25 +147,24 @@ class House3DPanel extends HTMLElement {
       this.style.height = '100vh';
       this.style.minHeight = '100vh';
     }
+    // Coming back to the dashboard does not reuse the element: take the running app with us and
+    // skip the boot (a second 3D world would need a second WebGL context, and main.js cannot
+    // start twice). The old host keeps its #app reference, which #activate() moves back if
+    // Home Assistant ever re-attaches the old element instead.
+    if (liveApp) {
+      this.#app = liveApp;
+      this.#mounted = liveMounted;
+      this.#activate();
+      return;
+    }
     this.#app = document.createElement('div');
     this.#app.id = 'app';
     this.#app.lang = currentLang() === 'zh' ? 'zh-Hans' : 'en';
     this.appendChild(this.#app);
+    liveApp = this.#app;
+    liveHost = this;
     if (this.#hass) window.__HASS__ = this.#hass;
-    window.__HOUSE_ROUTER__ = {
-      openEditor: (options) => this.#open('editor', options),
-      openScan: (room) => this.#open('scan', { room }),
-    };
-    // :host(.split) / :host(.table) need the classes on the element: inside Home Assistant's
-    // shadow root the html-level classes are invisible to the stylesheet.
-    const mirror = () => {
-      for (const name of ['split', 'table', 'lowpower']) this.classList.toggle(name, document.documentElement.classList.contains(name));
-    };
-    mirror();
-    if (!this.#mirror) {
-      this.#mirror = new MutationObserver(mirror);
-      this.#mirror.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-    }
+    this.#watchClasses();
     // Normally hass arrives first and mounts at once. The timer keeps the standalone demo and a
     // page that framed the module without Home Assistant working (they get the demo plan).
     this.#mountTimer = setTimeout(() => this.#mount(), 1500);
@@ -167,9 +175,64 @@ class House3DPanel extends HTMLElement {
     this.#langOff = onLangChange(() => this.#showLangBar());
   }
 
+  /**
+   * Make this element the live host of the already-running app: move #app in (if another card or a
+   * previous mount still holds it), restore the per-host wiring and measure/wake the 3D world.
+   * Idempotent, so a plain reconnect of the same element only re-measures.
+   */
+  #activate() {
+    if (!this.#app) return;
+    liveApp = this.#app;
+    liveHost = this;
+    if (this.#app.parentNode !== this) this.appendChild(this.#app);
+    if (this.#hass) {
+      window.__HASS__ = this.#hass;
+      if (this.#hass.language && !forcedLang) setLang(this.#hass.language);
+    }
+    window.__HOUSE_BOOT__ = { ...(window.__HOUSE_BOOT__ || {}), app: this.#app };
+    window.__HOUSE_ROUTER__ = {
+      openEditor: (options) => this.#open('editor', options),
+      openScan: (room) => this.#open('scan', { room }),
+    };
+    this.#watchClasses();
+    if (!this.#langOff) this.#langOff = onLangChange(() => this.#showLangBar());
+    // A card left before the delayed boot ran (standalone/demo): boot into the same #app now.
+    if (!this.#mounted) this.#mount();
+    this.#wakeWorld();
+  }
+
+  /** The world outlives the element on SPA navigation: measure it again and restart the loop. */
+  #wakeWorld(tries = 0) {
+    const world = window.__house?.world;
+    if (!world) {
+      // main.js may still be loading the plan for the first mount (or the boot was started by
+      // #mount just above); keep checking while this card is on screen.
+      if (tries < 600 && this.isConnected) requestAnimationFrame(() => this.#wakeWorld(tries + 1));
+      return;
+    }
+    // The card is in a newly built part of Home Assistant's shadow tree: the canvas may have the
+    // old size or none at all. resize() re-measures it, re-centres the camera and wakes the loop.
+    world.setRunning(true);
+    world.resize();
+    requestAnimationFrame(() => { if (this.isConnected) world.resize(); });
+  }
+
+  // :host(.split) / :host(.table) need the classes on the element: inside Home Assistant's
+  // shadow root the html-level classes are invisible to the stylesheet.
+  #watchClasses() {
+    const mirror = this.#mirrorFn || (this.#mirrorFn = () => {
+      for (const name of ['split', 'table', 'lowpower']) this.classList.toggle(name, document.documentElement.classList.contains(name));
+    });
+    mirror();
+    this.#mirror?.disconnect();
+    this.#mirror = new MutationObserver(mirror);
+    this.#mirror.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  }
+
   #mount() {
     if (this.#mounted) return;
     this.#mounted = true;
+    liveMounted = true;
     clearTimeout(this.#mountTimer);
     // main.js mounts into this.#app instead of looking up `#app` in the document: the card sits
     // in Home Assistant's shadow root, where document.getElementById() cannot see it. The module
@@ -186,11 +249,22 @@ class House3DPanel extends HTMLElement {
   }
 
   disconnectedCallback() {
+    clearTimeout(this.#mountTimer);
     this.#close();
     this.#langOff?.();
     this.#langOff = null;
     this.#langBar?.remove();
     this.#langBar = null;
+    this.#mirror?.disconnect();
+    this.#mirror = null;
+    // Leaving the dashboard detaches the card but keeps the page (and the world) alive. Stop
+    // drawing while nothing is on screen; #activate() restarts it if this element is re-attached,
+    // and a fresh card for the next visit adopts the app instead. Only the host may stop the
+    // loop: an old element disconnecting after its successor adopted the app must not.
+    if (liveHost === this) {
+      liveHost = null;
+      window.__house?.world?.setRunning(false);
+    }
   }
 
   /** house3d: "Language changed · tap to apply" above the panel and any open overlay. */

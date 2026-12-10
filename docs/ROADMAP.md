@@ -414,6 +414,29 @@ overruled with one line.
     races the frontend's registry is retried once. Verified by deleting the sandbox store, saving
     from the editor, and seeing the dashboard recreated with the plan.
 
+48. **Returning to the dashboard adopts the running app; it does not boot a second one.** Home
+    Assistant removes a dashboard's cards when the user leaves and builds *new* elements when they
+    come back, while `main.js#start()` is a page-level singleton: the new `<house3d-card>` got an
+    empty `#app`, `start()` returned immediately, and the stage stayed black until a full refresh.
+    Measured on the sandbox before the fix: the new card was 1184×701 with an empty `#app`, but its
+    `canvas`/canvas rect were `null`, `world.isRunning` was still `true` and the frame counter was
+    frozen at the last detached frame (the old card, with the canvas, was outside the document).
+    `panel-entry.js` now keeps the live `#app`, moves it into the newly created card, re-injects the
+    shadow-root stylesheet, re-measures the canvas and wakes the demand-driven loop; a disconnect
+    stops drawing without disposing the world, so a later visit is cheap. Verified on the sandbox
+    over three `/home` ↔ `/house-3d` SPA round trips, a same-element detach/reattach and a direct
+    refresh: 704×701 canvas and renderer, frames advance after each return, `isRunning` false while
+    away and true on return, no WebGL context loss, no console exceptions; standalone
+    `local/house3d/index.html` still renders. Daylight needs no code change: the directional sun
+    (2.9 intensity at the live `sun.sun` position, `castShadow`, allocated 2048² shadow map) follows
+    `sun.sun` (a forced state update reached `world.setSun(210°, 15°)`) and `?sun=az,el`;
+    screenshots at `?sun=100,8` and `?sun=270,50` show different window light patches and furniture
+    shadows with the lamps off; from the same camera the stage's mean luminance was 58.6 with the
+    sun at 50° vs 29.1 with it below the horizon (52% of pixels >20 brighter, 10.5% vs 0.2% above
+    120), so the daylight is clearly doing the work rather than a weak fill. The scene audit found
+    no sprite anywhere near the sun (35 sprites, only the north "N" marker visible, the rest hidden
+    lamp timers), so the sun disc is still absent as intended and was not re-added.
+
 ## Definition of done (personal product line)
 
 Installed from HACS; Chinese by default with English available; no save/install path can lose a plan;
