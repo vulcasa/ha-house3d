@@ -536,7 +536,9 @@ python3 tools/check_plan.py web/public/plans/demo.json
 
 ### 8.4 MVP 实拍（`feat/cabinet-build`）
 
-![编辑器：柜族、尺寸、模块条、颜色与拉手，右侧实时预览](media/cabinet-mvp-editor.png)
+![编辑器：柜族 chips、宽/深/高/踢脚与实时预览](media/cabinet-mvp-editor-top.png)
+
+![编辑器：模块条、平分、颜色与拉手，右侧实时预览](media/cabinet-mvp-editor.png)
 
 ![viewer：衣柜、厨房地柜+吊柜、高柜、边柜（开放格）与浴室柜；右侧是在编辑器里新加并改过的地柜](media/cabinet-mvp-viewer.png)
 
