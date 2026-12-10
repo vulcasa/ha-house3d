@@ -20,6 +20,23 @@ First HACS-ready build of the product-line fork.
   lower lamp glare (measured −41% mean luminance at night).
 - M6.1 acceptance 12/12 on the disposable HA sandbox ([docs/M6-REPORT.md](docs/M6-REPORT.md)).
 
+## v0.2.4 — 2026-12-10
+
+- **Custom cabinet builder (MVP)**: one `cabinet` furniture type with six families, module strip
+  (door / drawer / open), widths/plinth/worktop/colour/handle, procedural 3D carcass, editor panel
+  and a showroom plan.
+- **B1** raised platforms use the room's own floor material (stone stays stone); a `partOf` bay keeps
+  its own flooring too.
+- **B2** overlapping devices can be cycled by tapping again / Alt+click; the lower one is selectable.
+- **B3** every depth-aware furniture piece has an editable `depth` (clamped per type).
+- **B4** closing the editor after a save rebuilds the viewer without a page refresh.
+- **B5** the “N” north marker stays outside the footprint and is depth-hidden when the house covers it.
+- **B6** shower glass door is freestanding (no wall snapping).
+- **B7** editor placement-conflict hints (overlap/outside/through wall/door/stack) without blocking save.
+- **B8** kitchen `uppers` toggle (base run without wall cabinets).
+- **B9** parametric kitchen worktop height/thickness/overhang, cooktop, sink, backsplash.
+- **B10** AI plan edits keep the new furniture fields (cabinet, depth, kitchen parameters).
+
 ## v0.2.3 — 2026-12-10
 
 - **Plan files in the phone/panel editor**: Home → 户型文件 → 导入/导出, same JSON as the desktop buttons.

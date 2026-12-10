@@ -22,10 +22,10 @@ demand, no HTML sinks ([`dom.js`](../web/src/ui/dom.js)).
 
 ---
 
-## Recorded production defects (2026-12-10, v0.2.3)
+## Recorded production defects (2026-12-10, fixed in v0.2.4)
 
-Reported against a real install; fix them together in the next patch release. Until then they are
-known limitations, not regressions to chase one by one.
+Reported against a real install and fixed together in v0.2.4; kept here as the acceptance record.
+The custom cabinet MVP shipped in the same release.
 
 | ID | Defect | Where | Acceptance |
 |---|---|---|---|
@@ -467,6 +467,11 @@ overruled with one line.
     `length`, `height`) and HA domains (`vacuum.*`, `cover.*`), but stay out of All on/off and the
     lights count. Laundry stacking is `stackedOn` on the upper unit; only its height comes from the
     stack, positions stay independent.
+
+52. **Custom cabinets are one type, not a catalogue of shapes.** `cabinet` carries a family,
+    dimensions, plinth/worktop colours/handle and a left-to-right `modules[]` strip; the same pure
+    layout feeds 3D, the plan view, the editor, `check_plan.py` and AI edits. Door animation and
+    presets stay phase 2.
 
 ## Definition of done (personal product line)
 
