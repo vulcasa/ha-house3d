@@ -3,6 +3,12 @@
 > 状态：决策稿 + 可运行原型。分支 `feat/cabinet`，原型见第 8 节与 `web/src/three/cabinet.js`。
 > 目标不是把编辑器做成 CAD，而是让「一个柜子」从 7 个写死的目录类型，变成**一条带尺寸和门板分格的
 > 参数化家具**，并且不破坏现有户型文件、AI 编辑和平面图检查。
+>
+> **实现状态（MVP，分支 `feat/cabinet-build`）**：`cabinet` 已是正式目录类型，`three/cabinet.js`
+> 是唯一的布局/几何来源；`normalize()` 兜底与 warning、`plan-edit.js` 白名单、编辑器柜体面板、
+> 平面图分格、贴墙/并排吸附、`check_plan.py` 上下叠例外、`config.js` 台面设备均已接入；样板间见
+> `web/public/plans/cabinet-showroom.json`。**未做**：开门动画、用户预设、转角柜、拖分隔线、
+> 台面开孔、嵌入式家电；`vanity` 目前只是带台面的柜体（台盆/镜柜仍属二期）。
 
 ![柜体原型：衣柜、边柜、厨房地柜 + 吊柜](media/cabinet-proto.png)
 
@@ -527,6 +533,25 @@ python3 tools/check_plan.py web/public/plans/demo.json
   一旦出现在 Add 列表里，用户会立刻踩到「放不到墙上」和「台面放不了东西」。
 
 ---
+
+### 8.4 MVP 实拍（`feat/cabinet-build`）
+
+![编辑器：柜族、尺寸、模块条、颜色与拉手，右侧实时预览](media/cabinet-mvp-editor.png)
+
+![viewer：衣柜、厨房地柜+吊柜、高柜、边柜（开放格）与浴室柜；右侧是在编辑器里新加并改过的地柜](media/cabinet-mvp-viewer.png)
+
+手机 / 面板布局（底部 sheet 全开，模块条横向滚动）：
+
+![手机：模块条、平分、颜色与拉手](media/cabinet-mvp-phone.png)
+
+手机 3D 开关：新加的柜体在实时预览里立即可见：
+
+![手机：3D 实时预览](media/cabinet-mvp-phone-3d.png)
+
+这些截图由本地 harness 驱动构建后的 `web/dist` 得到（Chrome headless + CDP）：样板间
+`web/public/plans/cabinet-showroom.json` 打开 viewer；编辑器里添加柜体、改柜族/尺寸/模块/颜色/拉手，
+导出 JSON 再导入，最后以纯 plan 文件重载；`check_plan.py` 对样板间与导出文件均为 0 violation。
+预览图（导入后 vs 重载后）逐像素一致。
 
 ## 9. 需要拍板的问题
 

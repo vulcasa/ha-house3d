@@ -51,8 +51,78 @@ open/close and the position slider call `cover.open_cover`, `cover.close_cover` 
 | `cooktop` | kitchen | `none`, `gas` (four grates and burner caps) or `induction` (dark glass with rings). Default `induction`, matching the original fixed kitchen. |
 | `sink` | kitchen | `none`, `single` or `double`, with a rim, recess and mixer tap. Default `single`. |
 | `backsplash` | kitchen | A splashback panel on the wall above the worktop. Default `false`. |
+| `type: "cabinet"` | furniture | A parametric cabinet (wardrobe, kitchen base/wall unit, tall unit, sideboard or vanity) with a left-to-right front module strip; see [Cabinets](#cabinets). |
 | `stackedOn: "<id>"` | washer, dryer | Stands this unit on the washer or dryer with that id, in the same room: its height becomes that unit's height + 0.85 m (a 2 cm stacking-kit plate fills the gap above the lower unit). Only the height comes from the stack — choosing the base in the editor copies its X/Z once so the upper starts exactly on top, after which X and Z stay independent, so moving the lower one does not move the upper one. A missing, other-room or non-laundry target and a loop of stacks are ignored with a warning and the unit is drawn on the floor. |
 | `underlay: { src, x, z, w, h, opacity, hidden, locked }` | plan | A photo or scan of the real floor plan, drawn under the rooms to trace over. `x`/`z` is its top-left corner and `w`/`h` its size in metres; `src` is an image data URL (JPEG/PNG/WebP/GIF, at most 1.5 MB decoded), so the picture travels inside the plan and through Home Assistant's config store. `opacity` is 0.05–1 (default 0.55), `hidden` hides it, `locked` protects it from replace/fit/calibrate. Optional and additive: older plans have none, readers that don't know the field ignore it, and a broken one is dropped with a warning. |
+
+## Cabinets
+
+`type: "cabinet"` is one parametric furniture type, not seven fixed catalogue pieces. The whole
+piece is a single furniture item: a family, four sizes, colours and a strip of front modules from
+left to right. Missing fields fall back to the family defaults, so a hand-written cabinet is just
+`{"type": "cabinet", "family": "base", "pos": [4.8, 2.35], "rot": -90}`.
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `family` | `wardrobe`, `base`, `wall`, `tall`, `sideboard`, `vanity` | `wardrobe` | Defaults only: sizes, plinth, worktop and the front. A wall unit also defaults to `y: 1.45`. |
+| `width` | m | family | 0.3–3.6, the piece's real width (the front module widths always add up to it). |
+| `depth` | m | family | 0.2–0.9. The 3D builder, `footprint()`, the plan, `check_plan.py` and `surfaceUnder()` all read it. |
+| `height` | m | family | 0.3–2.6, **including** the plinth and the worktop. |
+| `plinth` | m | family | 0–0.3; the toe kick is recessed 60 mm behind the fronts. `0` for a wall unit. |
+| `top` | hex colour or `false` | base/tall/vanity: a 3 cm dark worktop; others none | The worktop colour; `false` removes it. The slab is always 3 cm with a 20 mm front overhang. |
+| `color` | hex | `#e9e6df` | The door / drawer fronts. |
+| `body` | hex | front × 0.94 | The carcass and shelves. |
+| `handle` | `bar`, `knob`, `none` | `bar` | Handles are placed from the module layout (a pair of doors meets at the middle). |
+| `modules` | list (≤ 12) | family | The front slices, left to right (see below). |
+
+Family defaults:
+
+| family | W × D × H (m) | plinth | worktop | default front |
+|---|---|---|---|---|
+| `wardrobe` | 1.8 × 0.60 × 2.20 | 0.08 | no | door, door |
+| `base` | 1.8 × 0.60 × 0.88 | 0.10 | 3 cm | door, door, drawer ×3 |
+| `wall` | 1.8 × 0.35 × 0.72 | 0 | no | door, door (`y` 1.45) |
+| `tall` | 0.90 × 0.60 × 2.10 | 0.10 | 3 cm | door |
+| `sideboard` | 1.60 × 0.45 × 0.55 | 0.06 | no | door, open (2 shelves), door |
+| `vanity` | 0.90 × 0.48 × 0.82 | 0.10 | 3 cm | door, drawer ×3 |
+
+**Front modules.** Each slice is `{"kind": "door" | "drawer" | "open"}`. A `door` is one door
+front (a double door is two slices). A `drawer` slice holds `n` equal drawers (1–4). An `open`
+slice is a niche with `shelves` shelves (0–4). `open` and `drawer` share the 3 mm reveal with the
+doors.
+
+**Widths.** Without `w` every slice splits the width evenly. As soon as **every** slice carries
+`w`, the values are relative weights rescaled to `width`, so changing the cabinet width re-flows
+the front instead of rewriting each slice:
+
+```json
+{"type": "cabinet", "family": "wardrobe", "width": 1.8,
+ "modules": [{"kind": "door", "w": 0.6}, {"kind": "drawer", "w": 0.9, "n": 2}, {"kind": "open", "w": 0.3, "shelves": 2}]}
+```
+
+A single `w` (with the others missing) is not enough: the front falls back to an even split.
+
+**Normalisation.** Reading is lenient, saving is exact: `normalize()` clamps every number to the
+range above for drawing, falls back to the family default module list, treats an unknown `kind` as
+a door, truncates the strip to 12 and caps a `plinth`/worktop so a door still fits — each with
+a warning (`unknownCabinetFamily`, `cabinetFieldInvalid`, `cabinetModulesInvalid`,
+`cabinetModuleLimit`, `cabinetModuleInvalid`, `cabinetModuleWidthInvalid`, `cabinetTopInvalid`,
+`cabinetHandleInvalid`). The plan's own values are never rewritten, so a half-typed `0.55` stays
+`0.55` and the editor keeps its input. Extra fields are preserved on save.
+
+**2D plan.** `footprint()` is `width × depth`; the plan draws the module dividers and shades an
+open niche, plus the usual front tick. Cabinets are treated as fitted, wall-backed furniture by
+`check_plan.py` (they must touch a wall and face into the room). Two cabinets may share a footprint
+when their vertical ranges do not intersect (a wall unit above a base unit); anything else is an
+overlap. A device standing on a base / sideboard / vanity top (`surfaceUnder`) may sit under a wall
+unit that hangs above it.
+
+**3D.** Procedural boxes only: recessed plinth, carcass (18 mm side/bottom/top panels and an 8 mm
+back), the worktop with its overhang, one box per door/drawer front with 3 mm reveals, handles and
+open shelves. A wardrobe or wall unit is not a surface small devices can stand on.
+
+**Not in this version:** opening doors, saved presets, corner/angled units, drag-to-resize module
+dividers, worktop cut-outs (sink/hob), inset appliances, glass doors and interior structure.
 
 ## Raised floors
 
