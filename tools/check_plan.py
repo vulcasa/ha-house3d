@@ -64,7 +64,8 @@ OVERLAP_EPS = 0.005               # penetration below this is touching, not over
 
 # rule 1 names tv, dresser, wardrobe, kitchen, bookshelf, sideboard; a TV stand, a vanity (its mirror is
 # on its back) and a toilet (cistern) belong against a wall for the same reason.
-WALL_MOUNTED = {'tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard', 'vanity', 'toilet'}
+WALL_MOUNTED = {'tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard', 'vanity', 'toilet',
+                'showerHead', 'showerGlass'}
 FACE_INTO_ROOM = WALL_MOUNTED | {'desk'}
 SEATS = {'sofa', 'armchair'}
 RUG_OK = {'sofa', 'armchair', 'coffeeTable', 'diningSet', 'desk', 'bed', 'nightstand', 'island'}
@@ -89,6 +90,7 @@ def body(f, extended=True):
         'nightstand': (0.46, 0.4), 'dresser': (w or 1.3, 0.45), 'plant': (0.45, 0.45), 'vanity': (w or 1, 0.5),
         'bathtub': (1.7, 0.78), 'toilet': (0.4, 0.66), 'desk': (w or 1.4, 0.65), 'wardrobe': (w or 1.6, 0.6),
         'bookshelf': (w or 1, 0.32), 'stairs': (w or 1, f.get('depth') or 2.8),
+        'showerHead': (w or 0.3, 0.14), 'showerGlass': (w or 0.9, 0.05),
     }
     sw, sd = sizes.get(t, (0.6, 0.6))
     z0, z1 = -sd / 2, sd / 2
@@ -144,8 +146,9 @@ DEVICE_SIZE = {
     'floor': (0.38, 0.38), 'table': (0.25, 0.25), 'fan': (0.4, 0.4), 'floorFan': (0.4, 0.22),
     'speaker': (0.24, 0.24), 'washer': (0.6, 0.63), 'dryer': (0.6, 0.63), 'fridge': (0.7, 0.7),
     'bike': (0.62, 1.86), 'presence': (0.07, 0.03), 'soundbar': None, 'tv': None, 'appliance': None,
+    'vacuum': (0.35, 0.35), 'curtain': (1.6, 0.12),
 }
-DEVICE_HEIGHT = {'fridge': 1.92, 'washer': 0.85, 'dryer': 0.85, 'bike': 1.1}   # floor lamps / fans are thin
+DEVICE_HEIGHT = {'fridge': 1.92, 'washer': 0.85, 'dryer': 0.85, 'bike': 1.1, 'vacuum': 0.09}   # floor lamps / fans are thin
 ON_SURFACE_ONLY = {'table', 'tv', 'soundbar'}   # these must stand on furniture
 
 
@@ -452,6 +455,10 @@ def check(plan_path):
                 say(f'[2] {lab} overlaps {lab2} by {d:.3f} m')
     for i in range(len(devices)):
         for j in range(i + 1, len(devices)):
+            # house3d: a stacked washer/dryer intentionally shares the footprint of the unit below it.
+            a, b = devices[i][4], devices[j][4]
+            if a.get('stackedOn') == b.get('id') or b.get('stackedOn') == a.get('id'):
+                continue
             d = penetration(devices[i][2], devices[j][2])
             if d > OVERLAP_EPS:
                 say(f'[2] {devices[i][0]} overlaps {devices[j][0]} by {d:.3f} m')

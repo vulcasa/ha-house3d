@@ -163,16 +163,12 @@ class House3DPanel extends HTMLElement {
     this.appendChild(this.#app);
     liveApp = this.#app;
     liveHost = this;
-    if (this.#hass) window.__HASS__ = this.#hass;
-    this.#watchClasses();
-    // Normally hass arrives first and mounts at once. The timer keeps the standalone demo and a
-    // page that framed the module without Home Assistant working (they get the demo plan).
+    // Same wiring as a reconnect: this publishes __HOUSE_ROUTER__ (the menu button needs it on the
+    // very first load too), mirrors the layout classes, starts the language listener and mounts.
+    this.#activate();
+    // The timer keeps the standalone demo and a page that framed the module without Home Assistant
+    // working (they get the demo plan); #mount() is a no-op once #activate() has started it.
     this.#mountTimer = setTimeout(() => this.#mount(), 1500);
-    if (this.#hass) this.#mount();
-    // house3d: a language change re-renders nothing by itself (every string was placed with tr()
-    // when it was built). Offer one tap instead of silently keeping the old language; a full
-    // re-render of the panel and an open editor is not safe mid-edit.
-    this.#langOff = onLangChange(() => this.#showLangBar());
   }
 
   /**
