@@ -56,6 +56,28 @@ function chair(color = BLACK) {
   return group(...legs(0.42, 0.42, 0.44, m, 0.04, 0.015), at(box(0.44, 0.05, 0.44, m, { r: 0.02 }), 0, 0.42, 0), back);
 }
 
+// house3d: wall-mounted pieces (a shower head, a glass shower door) snap to a wall and face the
+// room in the editor. They stand in front of the wall with their back at the piece's local -z, so
+// `pos` sits half its depth into the room from the wall's inner face.
+export const WALL_FURNITURE = ['showerHead', 'showerGlass'];
+
+// The head's diameter and the depth the arm and head need, so footprint() and the builder agree.
+function showerHeadWidth(width) {
+  const w = Number(width);
+  return Math.min(0.6, Math.max(0.12, Number.isFinite(w) && w > 0 ? w : 0.3));
+}
+function showerHeadDepth(width) {
+  return Math.max(0.55, showerHeadWidth(width) + 0.25);
+}
+function showerGlassWidth(width) {
+  const w = Number(width);
+  return Math.max(0.3, Number.isFinite(w) && w > 0 ? w : 0.9);
+}
+function showerGlassHeight(height) {
+  const h = Number(height);
+  return Math.min(3, Math.max(1, Number.isFinite(h) && h > 0 ? h : 2));
+}
+
 function doorLines(width, height, y, z, count, material) {
   const out = [];
   for (let i = 1; i < count; i++) out.push(at(box(0.008, height, 0.006, material, { r: 0 }), -width / 2 + (width / count) * i, y, z));
@@ -287,6 +309,87 @@ const builders = {
     return group(at(box(0.38, 0.78, 0.17, c, { r: 0.03 }), 0, 0, -0.24), bowl, lid);
   },
 
+  // house3d: a wall-mounted shower head: a riser on the wall, a mixer at hand height, an arm and a
+  // round head above it. The back (local -z) is the wall and it faces +z into the room; `height` is
+  // how high the head sits, `width` its diameter. Position it against a wall (WALL_FURNITURE).
+  showerHead({ width = 0.3, height = 2.0 }) {
+    const r = showerHeadWidth(width) / 2;
+    const D = showerHeadDepth(width);
+    const wall = -D / 2 + 0.03;          // the riser stands just off the back face
+    const top = Math.min(2.6, Math.max(1.4, Number(height) || 2)); // the head's underside
+    const armZ = D / 2 - r - 0.02;       // the head's centre, clear of the front face
+    const chrome = mat('#d2d6dc', { rough: 0.3, metal: 0.5 });
+    const dark = mat('#3a3e46', { rough: 0.45, metal: 0.3 });
+    // A disc facing the room (its axis along z), or hanging under the arm (axis along y).
+    const face = (rad, thick, material, seg = 24) => new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, thick, seg), material);
+    const onWall = (rad, thick, material, y, z = wall + 0.006) => {
+      const m = face(rad, thick, material);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(0, y, z);
+      return m;
+    };
+    const armLength = Math.max(0.1, armZ - wall);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, armLength, 10), chrome);
+    arm.rotation.x = Math.PI / 2;
+    arm.position.set(0, top + 0.055, (wall + armZ) / 2);
+    const head = face(r, 0.028, chrome, 32);
+    head.position.set(0, top + 0.012, armZ);
+    const facePlate = face(r * 0.86, 0.006, dark, 32);
+    facePlate.position.set(0, top - 0.003, armZ);
+    const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.15, 10), chrome);
+    lever.rotation.x = Math.PI / 2;
+    lever.position.set(0, 1.02, wall + 0.13);
+    return group(
+      at(cyl(0.013, 0.013, top - 0.78, chrome, 12), 0, 0.78, wall),   // riser
+      at(cyl(0.02, 0.02, 0.06, chrome, 12), 0, 0.72, wall),           // its foot
+      onWall(0.075, 0.024, chrome, 1.02),                             // mixer escutcheon
+      onWall(0.05, 0.07, dark, 1.02, wall + 0.05),                    // mixer body
+      lever,                                                          // the handle
+      onWall(0.032, 0.02, chrome, top - 0.22, wall - 0.002),          // wall bracket
+      arm, head, facePlate,
+      at(new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), chrome), 0, top + 0.055, armZ),
+    );
+  },
+
+  // house3d: a glass shower door: a framed transparent leaf, hinged on one side, with a handle.
+  // `width` is the leaf's width, `height` its height; the back (local -z) is the wall.
+  showerGlass({ width = 0.9, height = 2.0 }) {
+    const w = showerGlassWidth(width);
+    const h = showerGlassHeight(height);
+    const metal = mat('#c4c9d1', { rough: 0.32, metal: 0.45 });
+    const glass = new THREE.MeshPhysicalMaterial({
+      color: '#bfe0ee', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.13,
+      side: THREE.DoubleSide, depthWrite: false, clearcoat: 0.25, clearcoatRoughness: 0.02,
+    });
+    const D = 0.14;
+    const plane = -D / 2 + 0.035;        // the glass, a few centimetres in front of the wall
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.05, w - 0.07), Math.max(0.1, h - 0.09), 0.008), glass);
+    panel.position.set(0, h / 2, plane);
+    // The hinge barrels sit on the wall side of the left stile, the handle stands off the right one.
+    const hinge = (y) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.12, 14), metal);
+      m.position.set(-w / 2 + 0.012, y, plane + 0.024);
+      return m;
+    };
+    const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.4, 12), metal);
+    handleBar.position.set(w / 2 - 0.1, 1.06, plane + 0.06);
+    const standoff = (y) => {
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.05, 10), metal);
+      m.rotation.x = Math.PI / 2;
+      m.position.set(w / 2 - 0.1, y, plane + 0.032);
+      return m;
+    };
+    return group(
+      panel,
+      at(box(0.05, h, 0.04, metal, { r: 0.008 }), -w / 2 + 0.025, 0, plane),   // hinge stile
+      at(box(0.05, h, 0.04, metal, { r: 0.008 }), w / 2 - 0.025, 0, plane),    // handle stile
+      at(box(w, 0.055, 0.04, metal, { r: 0.008 }), 0, h - 0.055, plane),       // top rail
+      at(box(w, 0.06, 0.04, metal, { r: 0.008 }), 0, 0, plane),                // bottom rail
+      hinge(0.55), hinge(h - 0.45),
+      handleBar, standoff(0.9), standoff(1.22),
+    );
+  },
+
   desk({ width = 1.4 }) {
     const c = chair('#2b2e37');
     c.position.z = 0.5;
@@ -381,6 +484,8 @@ export function footprint(item) {
     case 'vanity': return [w || 1, 0.5];
     case 'bathtub': return [1.7, 0.78];
     case 'toilet': return [0.4, 0.66];
+    case 'showerHead': return [showerHeadWidth(w), showerHeadDepth(w)];
+    case 'showerGlass': return [showerGlassWidth(w), 0.14];
     case 'desk': return [w || 1.4, 0.65];
     case 'wardrobe': return [w || 1.6, 0.6];
     case 'bookshelf': return [w || 1, 0.32];
@@ -402,7 +507,8 @@ export function buildFurniture(items) {
     g.rotation.y = THREE.MathUtils.degToRad(item.rot || 0);
     const flat = g.userData.flat;
     g.traverse((o) => {
-      if (o.isMesh) { o.castShadow = !flat; o.receiveShadow = true; }
+      // house3d: a transparent pane (the shower glass) must not cast a solid shadow.
+      if (o.isMesh) { o.castShadow = !flat && !o.material?.transparent; o.receiveShadow = true; }
     });
     root.add(g);
   }

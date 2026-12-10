@@ -479,13 +479,17 @@ const fixtures = {
 
 function laundry(cfg, tint) {
   const W = 0.6, H = 0.85, D = 0.6;
+  // house3d: a stacked unit stands on a 2 cm kit plate in the gap between the two units. Its
+  // "y" (from config.js) is the lower unit's top, so the body is lifted by the plate's height.
+  const stacked = cfg.stacked === true;
+  const lift = stacked ? 0.02 : 0;
   const white = mat('#eef0f2', { rough: 0.45 });
   const chrome = mat('#b9bec7', { rough: 0.25, metal: 0.8 });
   const dark = mat('#2a2e36', { rough: 0.5 });
   const drum = new THREE.Group();
   // the door window glows (a glow mesh of its own: glow meshes are re-parented by LightUnit)
   const glass = new THREE.MeshStandardMaterial({ color: '#1b2230', roughness: 0.15, emissive: tint, emissiveIntensity: 0 });
-  const windowDisc = at(new THREE.Mesh(new THREE.CircleGeometry(0.14, 32), glass), 0, 0.4, D / 2 + 0.01);
+  const windowDisc = at(new THREE.Mesh(new THREE.CircleGeometry(0.14, 32), glass), 0, lift + 0.4, D / 2 + 0.01);
   for (let i = 0; i < 3; i++) {          // paddles in front of it, so the turning shows
     const paddle = at(box(0.025, 0.1, 0.01, mat('#c9ced6', { rough: 0.4 }), { r: 0.004 }), 0, 0.03, 0.006);
     const arm = new THREE.Group();
@@ -493,21 +497,22 @@ function laundry(cfg, tint) {
     arm.rotation.z = (i * Math.PI * 2) / 3;
     drum.add(arm);
   }
-  drum.position.set(0, 0.4, D / 2 + 0.012);
+  drum.position.set(0, lift + 0.4, D / 2 + 0.012);
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.022, 10, 40), chrome);
-  ring.position.set(0, 0.4, D / 2 + 0.012);
+  ring.position.set(0, lift + 0.4, D / 2 + 0.012);
   return {
     parts: [
-      at(box(W, H, D, white, { r: 0.03 }), 0, 0, 0),
-      at(box(W - 0.04, 0.1, 0.01, dark, { r: 0.006 }), 0, H - 0.13, D / 2 + 0.002),          // control panel
-      at(cyl(0.03, 0.03, 0.02, chrome, 20).rotateX(Math.PI / 2), W * 0.3, H - 0.08, D / 2 + 0.012), // dial
+      ...(stacked ? [at(box(W - 0.06, 0.018, D - 0.06, mat('#7d838d', { rough: 0.45, metal: 0.35 }), { r: 0.008 }), 0, 0, 0)] : []),
+      at(box(W, H, D, white, { r: 0.03 }), 0, lift, 0),
+      at(box(W - 0.04, 0.1, 0.01, dark, { r: 0.006 }), 0, lift + H - 0.13, D / 2 + 0.002),          // control panel
+      at(cyl(0.03, 0.03, 0.02, chrome, 20).rotateX(Math.PI / 2), W * 0.3, lift + H - 0.08, D / 2 + 0.012), // dial
       ring, drum,
     ],
-    glow: [windowDisc, at(box(0.03, 0.012, 0.006, glowMaterial(), { r: 0.002 }), -W * 0.32, H - 0.086, D / 2 + 0.01)], // centred on the panel, like the dial
+    glow: [windowDisc, at(box(0.03, 0.012, 0.006, glowMaterial(), { r: 0.002 }), -W * 0.32, lift + H - 0.086, D / 2 + 0.01)], // centred on the panel, like the dial
     lights: [],
     spin: drum,
     spinAxis: 'z',
-    hit: [W + 0.15, H + 0.1, D + 0.15, H / 2],
+    hit: [W + 0.15, H + 0.1 + lift, D + 0.15, H / 2 + lift],
   };
 }
 
@@ -538,7 +543,10 @@ export class LightUnit {
     const f = fixtures[cfg.type](cfg, H);
 
     this.group = new THREE.Group();
-    this.group.position.set(cfg.pos[0], 0, cfg.pos[1]);
+    // house3d: a stacked washer / dryer stands on the one below it; config.js turns "stackedOn"
+    // into this unit's base height (everything else stays at the floor, as before).
+    const baseY = cfg.type === 'washer' || cfg.type === 'dryer' ? Number(cfg.y) || 0 : 0;
+    this.group.position.set(cfg.pos[0], baseY, cfg.pos[1]);
     this.group.rotation.y = THREE.MathUtils.degToRad(cfg.rot || 0);
 
     this.model = new THREE.Group();
