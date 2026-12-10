@@ -3,10 +3,14 @@
 // Kept for the scan-proposal path: the scan page will propose plan edits through these operations.
 import { normalize, LIGHT_KINDS, FLOOR_KINDS, LINK_FIELDS, isLinked, levelsOf } from '../config.js';
 import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
+import { CABINET_FAMILIES, CABINET_HANDLES, CABINET_KINDS } from '../three/cabinet.js';
 
 export const SCENE_ICONS = ['sun', 'sofa', 'film', 'moon', 'door', 'bed', 'tv', 'sparkles'];
 export const WALLS = ['north', 'south', 'east', 'west'];
-const FURNITURE_KEYS = ['type', 'pos', 'rot', 'width', 'height', 'depth', 'size', 'color', 'chairs', 'stools', 'upper', 'level'];
+// house3d CABINET: everything a cabinet carries. Without these an AI edit silently drops the
+// family, the front modules and the worktop (B10 in ROADMAP.md).
+const FURNITURE_KEYS = ['type', 'pos', 'rot', 'width', 'height', 'depth', 'size', 'color', 'chairs', 'stools', 'upper', 'level',
+  'family', 'plinth', 'top', 'body', 'handle', 'modules'];
 const LIGHT_KEYS = ['id', 'name', 'room', 'type', 'pos', 'y', 'rot', 'length', 'capabilities', 'color'];
 const AC_KEYS = ['id', 'name', 'room', 'wall', 'pos', 'y', 'min', 'max'];
 
@@ -57,6 +61,25 @@ function cleanFurniture(item, where) {
   }
   if (out.size != null && !(isPoint(out.size) && out.size.every((v) => v > 0.1 && v < 15))) fail(`${where}: "size" must be [width, depth] in metres`);
   if (out.color != null && !/^#[0-9a-f]{6}$/i.test(out.color)) fail(`${where}: "color" must look like "#8b93a7"`);
+  // house3d CABINET: the parametric fields, checked like the rest so an AI cannot invent a family
+  // or a front module the renderer would quietly turn into a plain door.
+  if (out.family != null && !Object.hasOwn(CABINET_FAMILIES, out.family)) {
+    fail(`${where}: "family" must be one of ${Object.keys(CABINET_FAMILIES).join(', ')}`);
+  }
+  if (out.plinth != null && !(isNum(out.plinth) && out.plinth >= 0 && out.plinth <= 0.3)) fail(`${where}: "plinth" must be metres between 0 and 0.3`);
+  if (out.top != null && out.top !== false && !/^#[0-9a-f]{6}$/i.test(out.top)) fail(`${where}: "top" must be a colour like "#3a3d42" or false`);
+  if (out.body != null && !/^#[0-9a-f]{6}$/i.test(out.body)) fail(`${where}: "body" must look like "#dedad2"`);
+  if (out.handle != null && !CABINET_HANDLES.includes(out.handle)) fail(`${where}: "handle" must be one of ${CABINET_HANDLES.join(', ')}`);
+  if (out.modules != null) {
+    if (!Array.isArray(out.modules) || out.modules.length < 1 || out.modules.length > 12) fail(`${where}: "modules" must be a list of 1–12 front slices`);
+    out.modules.forEach((m, k) => {
+      if (!m || typeof m !== 'object' || !CABINET_KINDS.includes(m.kind)) fail(`${where}: module ${k + 1} needs "kind": door, drawer or open`);
+      if (m.w != null && !(isNum(m.w) && m.w > 0 && m.w <= 10)) fail(`${where}: module ${k + 1} "w" must be metres above 0`);
+      if (m.n != null && !(Number.isInteger(m.n) && m.n >= 1 && m.n <= 4)) fail(`${where}: module ${k + 1} "n" must be a whole number 1–4`);
+      if (m.shelves != null && !(Number.isInteger(m.shelves) && m.shelves >= 0 && m.shelves <= 4)) fail(`${where}: module ${k + 1} "shelves" must be a whole number 0–4`);
+      out.modules[k] = pick(m, ['kind', 'w', 'n', 'shelves']);
+    });
+  }
   for (const k of ['chairs', 'stools']) {
     if (out[k] != null && !(Number.isInteger(out[k]) && out[k] >= 0 && out[k] <= 12)) fail(`${where}: "${k}" must be a whole number 0–12`);
   }
@@ -371,6 +394,9 @@ export const FURNITURE_GUIDE = {
   wardrobe: 'wardrobe; options width, height',
   bookshelf: 'open bookshelf with books; options width, height',
   stairs: 'straight stairs up to the floor above, climbing towards the back (north at rot 0); options width, depth (its length)',
+  // house3d CABINET (docs/CABINET.zh-CN.md): one parametric type for fitted and free-standing
+  // storage. `modules` is the front, left to right; widths are only needed for unequal slices.
+  cabinet: 'custom cabinet; options family (wardrobe, base, wall, tall, sideboard, vanity), width, depth, height, plinth, top (worktop colour or false), color (door fronts), body, handle (bar, knob, none), modules [{kind: door|drawer|open, w? (metres, only for unequal slices), n? (drawers 1-4), shelves? (open 0-4)}] left to right',
 };
 
 export function furnitureCatalog() {

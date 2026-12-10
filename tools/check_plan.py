@@ -82,9 +82,50 @@ DEPTH = {
 KITCHEN = {'counterHeight': (0.9, 0.85, 1.0), 'counterThickness': (0.04, 0.02, 0.08),
            'counterOverhang': (0.02, 0.0, 0.1)}
 
+# Custom cabinet (docs/CABINET.zh-CN.md): mirrors CABINET_FAMILIES / CABINET_LIMITS in
+# web/src/three/cabinet.js. Width, depth and height are clamped exactly like cabinetLayout().
+CABINET = {
+    'wardrobe': {'width': 1.8, 'depth': 0.6, 'height': 2.2, 'plinth': 0.08, 'counter': 0.0},
+    'base': {'width': 1.8, 'depth': 0.6, 'height': 0.88, 'plinth': 0.1, 'counter': 0.03},
+    'wall': {'width': 1.8, 'depth': 0.35, 'height': 0.72, 'plinth': 0.0, 'counter': 0.0},
+    'tall': {'width': 0.9, 'depth': 0.6, 'height': 2.1, 'plinth': 0.1, 'counter': 0.03},
+    'sideboard': {'width': 1.6, 'depth': 0.45, 'height': 0.55, 'plinth': 0.06, 'counter': 0.0},
+    'vanity': {'width': 0.9, 'depth': 0.48, 'height': 0.82, 'plinth': 0.1, 'counter': 0.03},
+}
+CABINET_LIMITS = {'width': (0.3, 3.6), 'depth': (0.2, 0.9), 'height': (0.3, 2.6), 'plinth': (0.0, 0.3)}
+CABINET_HEX = re.compile(r'^#[0-9a-f]{6}$', re.IGNORECASE)
+
+
+def cabinet_of(f):
+    """The cabinet's effective geometry (metres), clamped like cabinetLayout(). The plan's own
+    values are not rewritten; this is only what the 3D model, the footprint and the heights are."""
+    family = f.get('family') if f.get('family') in CABINET else 'wardrobe'
+    d = CABINET[family]
+    out = {'family': family}
+    for key, (lo, hi) in CABINET_LIMITS.items():
+        try:
+            v = float(f.get(key))
+        except (TypeError, ValueError):
+            v = None
+        if v is None or not math.isfinite(v):
+            v = float(d[key])
+        out[key] = min(hi, max(lo, v))
+    # A plinth taller than the piece would leave no door: the builder caps it (same rule).
+    out['plinth'] = min(out['plinth'], max(0.0, out['height'] - 0.2))
+    # `top` is a worktop colour or false; a colour means the fixed 3 cm slab, and base / tall /
+    # vanity families have one by default.
+    top = f.get('top')
+    colour = isinstance(top, str) and CABINET_HEX.match(top) is not None
+    counter = 0.0 if top is False else (d.get('counter', 0.0) or (0.03 if colour else 0.0))
+    out['top'] = max(0.0, min(counter, out['height'] - out['plinth'] - 0.12))
+    out['y'] = float(f.get('y') or 0)
+    return out
+
 
 def depth_of(f):
     """The depth a piece is built with, clamped like furniture.js depthOf(); None if it has none."""
+    if f.get('type') == 'cabinet':
+        return cabinet_of(f)['depth']
     spec = DEPTH.get(f.get('type'))
     if spec is None:
         return None
@@ -127,7 +168,7 @@ def kitchen_value(f, key):
 # rule 1 names tv, dresser, wardrobe, kitchen, bookshelf, sideboard; a TV stand, a vanity (its mirror is
 # on its back) and a toilet (cistern) belong against a wall for the same reason.
 WALL_MOUNTED = {'tv', 'tvStand', 'dresser', 'wardrobe', 'kitchen', 'bookshelf', 'sideboard', 'vanity', 'toilet',
-                'showerHead', 'showerGlass'}
+                'showerHead', 'showerGlass', 'cabinet'}  # house3d: a cabinet is a fitted run against a wall
 FACE_INTO_ROOM = WALL_MOUNTED | {'desk'}
 SEATS = {'sofa', 'armchair'}
 RUG_OK = {'sofa', 'armchair', 'coffeeTable', 'diningSet', 'desk', 'bed', 'nightstand', 'island'}
@@ -139,7 +180,9 @@ HEIGHT = {'wardrobe': lambda f: f.get('height', 2.1), 'bookshelf': lambda f: f.g
           'kitchen': lambda f: 1.84 if uppers_of(f) else kitchen_value(f, 'counterHeight'),
           'fridge': lambda f: 1.92,
           'tv': lambda f: 0.46 + 0.62 * (f.get('width') or 1.7) * 0.84 * 0.5625, 'vanity': lambda f: 1.88,
-          'dresser': lambda f: 1.02, 'stairs': lambda f: 3.0, 'bed': lambda f: 1.02, 'plant': lambda f: f.get('height', 1.2)}
+          'dresser': lambda f: 1.02, 'stairs': lambda f: 3.0, 'bed': lambda f: 1.02, 'plant': lambda f: f.get('height', 1.2),
+          # house3d: the family's clamped height, measured from where it hangs (a wall unit starts at y)
+          'cabinet': lambda f: cabinet_of(f)['y'] + cabinet_of(f)['height']}
 
 
 def body(f, extended=True):
@@ -155,8 +198,10 @@ def body(f, extended=True):
         'bed': ((w or 1.6) + 0.16, dep(f, 2.1) + 0.04), 'nightstand': (0.46, dep(f, 0.4)),
         'dresser': (w or 1.3, dep(f, 0.45)), 'plant': (0.45, 0.45), 'vanity': (w or 1, dep(f, 0.5)),
         'bathtub': (1.7, dep(f, 0.78)), 'toilet': (0.4, dep(f, 0.66)), 'desk': (w or 1.4, dep(f, 0.65)),
-        'wardrobe': (w or 1.6, dep(f, 0.6)), 'bookshelf': (w or 1, dep(f, 0.32)),
-        'stairs': (w or 1, dep(f, 2.8)), 'showerHead': (w or 0.3, 0.14), 'showerGlass': (w or 0.9, dep(f, 0.14)),
+        'bookshelf': (w or 1, dep(f, 0.32)), 'stairs': (w or 1, dep(f, 2.8)), 'showerHead': (w or 0.3, 0.14),
+        'showerGlass': (w or 0.9, dep(f, 0.14)),
+        # house3d: family defaults / the plan's clamped values, the same footprint() returns.
+        'cabinet': (cabinet_of(f)['width'], cabinet_of(f)['depth']),
     }
     sw, sd = sizes.get(t, (0.6, 0.6))
     z0, z1 = -sd / 2, sd / 2
@@ -458,15 +503,30 @@ def check(plan_path):
                         say(f'[1] {lab}: stands against a {w["opening"]} opening')
 
     # ----- furniture overlaps (rule 2) -----
+    def y_span(f):
+        """Bottom and top of a piece above its floor. Cabinets are the first furniture that can
+        share a footprint at different heights (a wall unit over a base unit), so their vertical
+        ranges decide whether an overlap in plan is a real collision."""
+        if f.get('type') == 'cabinet':
+            c = cabinet_of(f)
+            return c['y'], c['y'] + c['height']
+        y = f.get('y') or 0
+        return y, y + (f.get('height') if isinstance(f.get('height'), (int, float)) else 2.2)
+
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
-            la, ta, pa, _, _ = items[i]
-            lb, tb, pb, _, _ = items[j]
+            la, ta, pa, _, fa = items[i]
+            lb, tb, pb, _, fb = items[j]
             d = penetration(pa, pb)
             if d <= OVERLAP_EPS:
                 continue
             if 'rug' in (ta, tb) and (tb if ta == 'rug' else ta) in RUG_OK:
                 continue
+            if ta == 'cabinet' and tb == 'cabinet':
+                a0, a1 = y_span(fa)
+                b0, b1 = y_span(fb)
+                if a1 <= b0 + OVERLAP_EPS or b1 <= a0 + OVERLAP_EPS:
+                    continue  # one hangs above the other: no collision
             say(f'[2] {la} overlaps {lb} by {d:.3f} m')
 
     # ----- devices -----
@@ -496,6 +556,11 @@ def check(plan_path):
                 say(f'[2] {lab}: hangs over the edge of the {surface["type"]} it stands on')
             for lab2, t2, poly2, room2, f2 in items:
                 if t2 == 'rug' or any(f2 is u for _, u in under):
+                    continue
+                # house3d CABINET: a wall unit hanging above the worktop does not collide with what
+                # stands on it, even where their plan footprints overlap.
+                bottom, _ = y_span(f2)
+                if bottom >= surface['top'] + 0.005:
                     continue
                 d = penetration(poly, poly2)
                 if d > OVERLAP_EPS:
@@ -530,10 +595,20 @@ def check(plan_path):
                 say(f'[2] {devices[i][0]} overlaps {devices[j][0]} by {d:.3f} m')
 
     # wall plates: on a wall of their room (normalize() snaps them only from within 0.6 m), not in a
-    # door / window gap, not behind a tall piece standing against that wall
-    tall = [(lab2, poly2, room2, (HEIGHT[t2](f2) if t2 in HEIGHT else 0.9) + B.raise_at(f2['pos'])) for lab2, t2, poly2, room2, f2 in items
+    # door / window gap, not behind a tall piece standing against that wall. A piece hides a plate
+    # only where its own vertical range covers the plate's y: a wall unit hangs above the worktop.
+    def span(t, f):
+        raise_ = B.raise_at(f['pos'])
+        if t == 'cabinet':
+            c = cabinet_of(f)
+            return raise_ + c['y'], raise_ + c['y'] + c['height']
+        top = HEIGHT[t](f) if t in HEIGHT else 0.9
+        return raise_, raise_ + top
+
+    tall = [(lab2, poly2, room2, *span(t2, f2)) for lab2, t2, poly2, room2, f2 in items
             if t2 in HEIGHT or t2 in WALL_MOUNTED]
-    tall += [(lab2, poly2, room2, DEVICE_HEIGHT[t2] + B.raise_at(l['pos'])) for lab2, t2, poly2, room2, l in devices if t2 in DEVICE_HEIGHT]
+    tall += [(lab2, poly2, room2, *(lambda r: (r, r + DEVICE_HEIGHT[t2]))(B.raise_at(l['pos'])))
+             for lab2, t2, poly2, room2, l in devices if t2 in DEVICE_HEIGHT]
     for lab, l in plates:
         x, z = l['pos']
         on_wall = [w for w in B.walls(l['room']) if w['kind'] != 'same'
@@ -547,9 +622,10 @@ def check(plan_path):
             continue
         w = on_wall[0]
         pt = x if w['axis'] == 'x' else z
-        for lab2, poly2, room2, h in tall:
+        for lab2, poly2, room2, bottom, top in tall:
             lo, hi = along(poly2, w)
-            if room2 == l['room'] and h > l['y'] - 0.08 and lo < pt + 0.05 and hi > pt - 0.05                     and gap_to(poly2, w) < w['half'] + 0.15:
+            if room2 == l['room'] and bottom <= l['y'] + 0.08 < top and lo < pt + 0.05 and hi > pt - 0.05 \
+                    and gap_to(poly2, w) < w['half'] + 0.15:
                 say(f'[1] {lab}: hidden behind {lab2}')
 
     # ----- facing (rule 3) -----
