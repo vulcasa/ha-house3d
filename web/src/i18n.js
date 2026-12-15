@@ -1046,6 +1046,13 @@ const ZH = {
   'Only a Home Assistant admin can change the plan': '只有 Home Assistant 管理员可以修改户型',
   'Open this page from Home Assistant to save': '请从 Home Assistant 打开此页面以保存',
   'Open this page from Home Assistant to restore': '请从 Home Assistant 打开此页面以恢复',
+  'Software rendering': '软件渲染',
+  'Robot vacuums': '扫地机器人',
+  Curtains: '窗帘',
+  'Could not re-read the plan: {error}': '无法重新读取户型：{error}',
+  'Could not rebuild the view: {error}': '无法重建视图：{error}',
+  'The floor plan could not be loaded. Restore the previous version, open the demo home, or reload.':
+    '无法加载此户型。请恢复上一版、以演示户型打开，或重新载入。',
 
 };
 

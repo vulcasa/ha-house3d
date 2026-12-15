@@ -40,14 +40,15 @@ export function pinQuality(v) {
 }
 
 function decide() {
-  const q = new URLSearchParams(location.search).get('quality');
+  let q = null;
+  try { q = new URLSearchParams(location.search).get('quality'); } catch { /* not a browser */ }
   if (q === 'low' || q === 'high' || q === 'auto') pinQuality(q === 'auto' ? null : q);
   const gpu = gpuName();
   // No hardware acceleration: always the low path, even if this device was pinned to high.
   if (isSoftwareGpu(gpu)) return { low: true, source: 'software', software: true, gpu };
   const pinned = pinnedQuality();
   if (pinned) return { low: pinned === 'low', source: 'pinned', software: false, gpu };
-  const lowMemory = Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2;
+  const lowMemory = typeof navigator !== 'undefined' && Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 2;
   return { low: OLD_GPU.test(gpu) || lowMemory, source: 'auto', software: false, gpu };
 }
 

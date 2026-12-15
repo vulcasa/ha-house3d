@@ -4,6 +4,9 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { box, mat, at } from './kit.js';
+import { tr } from '../i18n.js';
+
+const THERMO_MODE = { cool: 'Cool', heat: 'Heat', dry: 'Dry', fan: 'Fan', auto: 'Auto' };
 
 export const MODE_COLORS = {
   cool: '#5db2ff',
@@ -244,11 +247,12 @@ export class ThermostatUnit {
     g.textAlign = 'center';
     g.fillStyle = s.on ? '#ffffff' : '#8c93a1';
     g.font = 'bold 64px system-ui, sans-serif';
-    g.fillText(s.on ? `${Math.round(s.target)}°` : 'OFF', 64, 86);
+    g.fillText(s.on ? `${Math.round(s.target)}°` : tr('Off'), 64, 86);
     g.font = '22px system-ui, sans-serif';
     g.fillStyle = s.on ? col : '#5d6472';
-    g.fillText(s.on ? (s.idle ? `${s.mode} · idle` : s.mode) : '', 64, 118);
-    if (s.roomTemp != null) { g.fillStyle = '#8c93a1'; g.fillText(`room ${Math.round(s.roomTemp)}°`, 64, 146); }
+    const modeText = tr(THERMO_MODE[s.mode] || s.mode || '');
+    g.fillText(s.on ? (s.idle ? `${modeText} · ${tr('Idle')}` : modeText) : '', 64, 118);
+    if (s.roomTemp != null) { g.fillStyle = '#8c93a1'; g.fillText(`${tr('Room')} ${Math.round(s.roomTemp)}°`, 64, 146); }
     this.tex.needsUpdate = true;
   }
 

@@ -159,7 +159,7 @@ function temperature(s) {
   if (offline(s)) return null;
   const t = Number(s.state);
   if (!Number.isFinite(t)) return null;
-  return s.attributes?.unit_of_measurement === '°F' ? (t - 32) * 5 / 9 : t;
+  return toCelsius(t, s.attributes?.unit_of_measurement);
 }
 
 /** House Control patch -> list of [domain, service, data] Home Assistant service calls. */
@@ -263,12 +263,13 @@ export function callsFor(entity, patch, current, stateObj, states = null) {
 }
 
 /** Which state keys one service call is responsible for, so a failure only rolls those back. */
-function keysForCall(domain, service, data, patch) {
+export function keysForCall(domain, service, data, patch) {
   const keys = [];
   const add = (...k) => { for (const x of k) if (x in patch && !keys.includes(x)) keys.push(x); };
-  if (domain === 'light') {
+  if (domain === 'script' && service === 'turn_on' && data?.variables) {
+    add('on', 'brightness', 'temp', 'color'); // the fade script (FADE_SCRIPT)
+  } else if (domain === 'light') {
     if (service === 'turn_off') add('on');
-    else if (service === 'turn_on' && data.variables) add('on', 'brightness', 'temp', 'color'); // the fade script
     else {
       if ('brightness_pct' in data) add('brightness');
       if ('color_temp_kelvin' in data) add('temp');
@@ -643,13 +644,16 @@ export function resyncAll() {
 export function watchConnection(cb, { interval = 2000 } = {}) {
   let last = null;
   const read = () => {
+    if (document.hidden) return;
     const hass = getHass();
     const online = Boolean(hass) && (hass.connection ? hass.connection.connected !== false : true);
     if (online !== last) { last = online; cb(online); }
   };
+  const onVisible = () => { if (!document.hidden) read(); };
   read();
   const timer = setInterval(read, interval);
-  return () => clearInterval(timer);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
 }
 
 // ---------- groups: HA entities that list member entities (light groups, group.*) ----------
@@ -689,14 +693,17 @@ export async function setGroup(entity, on) {
 export function watchSun(cb, { interval = 5000 } = {}) {
   let last = null;
   const tick = () => {
+    if (document.hidden) return;
     const s = getHass()?.states?.['sun.sun'];
     if (!s || s === last) return;
     last = s;
     cb({ azimuth: Number(s.attributes.azimuth), elevation: Number(s.attributes.elevation), state: s.state });
   };
+  const onVisible = () => { if (!document.hidden) tick(); };
   tick();
   const t = setInterval(tick, interval);
-  return () => clearInterval(t);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
 }
 
 // ---------- media players (TV / soundbar sheets) ----------
@@ -731,6 +738,7 @@ export function watchPresence(config, cb, { interval = 500 } = {}) {
   const last = new Map();
   const on = (s) => s?.state === 'on';
   const tick = () => {
+    if (document.hidden) return;
     const st = getHass()?.states;
     if (!st) return;
     for (const l of items) {
@@ -744,7 +752,9 @@ export function watchPresence(config, cb, { interval = 500 } = {}) {
       if (last.get(l.id) !== key) { last.set(l.id, key); cb(l.id, s); }
     }
   };
+  const onVisible = () => { if (!document.hidden) tick(); };
   tick();
   const t = setInterval(tick, interval);
-  return () => clearInterval(t);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVisible); };
 }

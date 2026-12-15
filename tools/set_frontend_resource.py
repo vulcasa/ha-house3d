@@ -33,17 +33,22 @@ class WS:
     def __init__(self):
         u = urllib.parse.urlparse(URL)
         port = u.port or (443 if u.scheme == "https" else 80)
+        base = u.path.rstrip("/")
+        path = base + "/websocket" if base.endswith("/core") else base + "/api/websocket"
         s = socket.create_connection((u.hostname, port), timeout=30)
         if u.scheme == "https":
             s = ssl.create_default_context().wrap_socket(s, server_hostname=u.hostname)
         self.s = s
         key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall((f"GET /api/websocket HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\n"
+        self.s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\n"
                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
                         f"Sec-WebSocket-Version: 13\r\n\r\n").encode())
         hdr = b""
         while b"\r\n\r\n" not in hdr:
-            hdr += self.s.recv(1)
+            ch = self.s.recv(1)
+            if not ch:
+                raise ConnectionError("websocket closed during handshake")
+            hdr += ch
         self.buf, self.id = b"", 0
         self.recv()  # auth_required
         self.send({"type": "auth", "access_token": TOKEN})
@@ -60,7 +65,10 @@ class WS:
 
     def _read(self, n):
         while len(self.buf) < n:
-            self.buf += self.s.recv(65536)
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise ConnectionError("websocket closed")
+            self.buf += chunk
         d, self.buf = self.buf[:n], self.buf[n:]
         return d
 

@@ -1251,7 +1251,7 @@ export async function bootEditor(root, options = {}) {
         // whose vertical spans actually meet (same idea as check_plan.py's cabinet exception).
         const span = (f) => {
           const y = Number(f.y) || 0;
-          const h = Number(f.height) || (f.type === 'cabinet' ? 2.2 : 1.0);
+          const h = f.type === 'cabinet' ? cabinetLayout(f).height : (Number(f.height) || 1.0);
           return [y, y + h];
         };
         const [a0, a1] = span(a.f);

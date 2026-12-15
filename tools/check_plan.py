@@ -187,6 +187,15 @@ HEIGHT = {'wardrobe': lambda f: f.get('height', 2.1), 'bookshelf': lambda f: f.g
           'cabinet': lambda f: cabinet_of(f)['y'] + cabinet_of(f)['height']}
 
 
+def _shower_head_size(width):
+    try:
+        v = float(width)
+    except (TypeError, ValueError):
+        v = 0.3
+    w = min(0.6, max(0.12, v if math.isfinite(v) and v > 0 else 0.3))
+    return (w, max(0.55, w + 0.25))
+
+
 def body(f, extended=True):
     """Local outline of a furniture piece: (half width, z min, z max), +z = front.
     extended=False gives the plain top (no desk chair / island stools), for things standing on it."""
@@ -200,7 +209,7 @@ def body(f, extended=True):
         'bed': ((w or 1.6) + 0.16, dep(f, 2.1) + 0.04), 'nightstand': (0.46, dep(f, 0.4)),
         'dresser': (w or 1.3, dep(f, 0.45)), 'plant': (0.45, 0.45), 'vanity': (w or 1, dep(f, 0.5)),
         'bathtub': (1.7, dep(f, 0.78)), 'toilet': (0.4, dep(f, 0.66)), 'desk': (w or 1.4, dep(f, 0.65)),
-        'bookshelf': (w or 1, dep(f, 0.32)), 'stairs': (w or 1, dep(f, 2.8)), 'showerHead': (w or 0.3, 0.14),
+        'bookshelf': (w or 1, dep(f, 0.32)), 'stairs': (w or 1, dep(f, 2.8)), 'showerHead': _shower_head_size(w),
         'showerGlass': (w or 0.9, dep(f, 0.14)),
         # house3d: family defaults / the plan's clamped values, the same footprint() returns.
         'cabinet': (cabinet_of(f)['width'], cabinet_of(f)['depth']),
@@ -276,6 +285,8 @@ def device_size(l):
         return (s, s)
     if t == 'speaker' and l.get('surface'):
         return (0.14, 0.13)
+    if t == 'curtain':
+        return ((l.get('length') or 1.6), 0.12)
     return DEVICE_SIZE.get(t)
 
 
@@ -568,8 +579,8 @@ def check(plan_path):
                 if d > OVERLAP_EPS:
                     say(f'[2] {lab} (on a {surface["type"]}) overlaps {lab2} by {d:.3f} m')
             continue
-        if l['type'] == 'presence':
-            continue   # on a wall or a shelf at its y: nothing on the floor
+        if l['type'] in ('presence', 'curtain'):
+            continue   # wall-mounted (radar or curtain rod): nothing on the floor
         devices.append((lab, l['type'], poly, l['room'], l))
 
     for lab, t, poly, room, l in devices:

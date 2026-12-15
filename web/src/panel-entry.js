@@ -346,5 +346,5 @@ window.customCards.push({
   name: 'House 3D',
   description: 'A live 3D model of your home, with your real lights and devices.',
   preview: false,
-  documentationURL: 'https://github.com/kichappa/ha-house3d',
+  documentationURL: 'https://github.com/vulcasa/ha-house3d',
 });

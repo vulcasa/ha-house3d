@@ -25,12 +25,6 @@ Every item is centred on `pos` (`[x, z]` metres, x east, z south) and faces +z b
 | `dock: [x, z]` | vacuum | Where the charging dock stands, in plan metres. Optional: without it the dock sits under the robot. The robot parks here when its Home Assistant `vacuum.*` entity reports `docked`. |
 | `mode` | curtain | How the panels open: `center` (default; two panels part from the middle), `left` (one panel gathers to the right, opening from left to right) or `right` (one panel gathers to the left, opening from right to left). |
 | `length`, `height` | curtain | The rod's width and the fabric drop below it, in metres (default 1.6 and 1.7). The curtain snaps to its room's nearest wall and faces into the room. |
-
-A `vacuum` links to a Home Assistant `vacuum.*` entity (its state drives the mode and battery; start,
-pause, dock and stop call `vacuum.start`, `vacuum.pause`, `vacuum.return_to_base` and `vacuum.stop`).
-A `curtain` links to a `cover.*` entity: its position (0 closed … 100 open) drives the panels, and
-open/close and the position slider call `cover.open_cover`, `cover.close_cover` and
-`cover.set_cover_position`.
 | `poweredBy: "<item id>"` | device | A dumb device follows that plate's (or smart plug's) on/off; tapping it highlights the plate. |
 | `led` | lamp | What a lamp that can't change colour looks like in 3D: Kelvin (default 3000) or `"#rrggbb"`. |
 | `hasLight`, `lightString`, `fanString` | ceilingFan | Light kit or not; pull-string states (`"off"`): only what is pulled on runs. |
@@ -54,6 +48,12 @@ open/close and the position slider call `cover.open_cover`, `cover.close_cover` 
 | `type: "cabinet"` | furniture | A parametric cabinet (wardrobe, kitchen base/wall unit, tall unit, sideboard or vanity) with a left-to-right front module strip; see [Cabinets](#cabinets). |
 | `stackedOn: "<id>"` | washer, dryer | Stands this unit on the washer or dryer with that id, in the same room: its height becomes that unit's height + 0.85 m (a 2 cm stacking-kit plate fills the gap above the lower unit). Only the height comes from the stack — choosing the base in the editor copies its X/Z once so the upper starts exactly on top, after which X and Z stay independent, so moving the lower one does not move the upper one. A missing, other-room or non-laundry target and a loop of stacks are ignored with a warning and the unit is drawn on the floor. |
 | `underlay: { src, x, z, w, h, opacity, hidden, locked }` | plan | A photo or scan of the real floor plan, drawn under the rooms to trace over. `x`/`z` is its top-left corner and `w`/`h` its size in metres; `src` is an image data URL (JPEG/PNG/WebP/GIF, at most 1.5 MB decoded), so the picture travels inside the plan and through Home Assistant's config store. `opacity` is 0.05–1 (default 0.55), `hidden` hides it, `locked` protects it from replace/fit/calibrate. Optional and additive: older plans have none, readers that don't know the field ignore it, and a broken one is dropped with a warning. |
+
+A `vacuum` links to a Home Assistant `vacuum.*` entity (its state drives the mode and battery; start,
+pause, dock and stop call `vacuum.start`, `vacuum.pause`, `vacuum.return_to_base` and `vacuum.stop`).
+A `curtain` links to a `cover.*` entity: its position (0 closed … 100 open) drives the panels, and
+open/close and the position slider call `cover.open_cover`, `cover.close_cover` and
+`cover.set_cover_position`.
 
 ## Cabinets
 

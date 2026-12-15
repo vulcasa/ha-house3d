@@ -27,14 +27,18 @@ class WS:
         self.s = socket.create_connection((u.hostname, u.port or (443 if secure else 80)), timeout=60)
         if secure:
             self.s = ssl.create_default_context().wrap_socket(self.s, server_hostname=u.hostname)
-        # An add-on talks to http://supervisor/core: its websocket lives under /core.
-        path = "/core/api/websocket" if u.path.rstrip("/").endswith("/core") else "/api/websocket"
+        # An add-on talks to http://supervisor/core: its websocket lives under /core/websocket.
+        base = u.path.rstrip("/")
+        path = base + "/websocket" if base.endswith("/core") else base + "/api/websocket"
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                         f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
         hdr = b""
         while b"\r\n\r\n" not in hdr:
-            hdr += self.s.recv(1)
+            ch = self.s.recv(1)
+            if not ch:
+                raise ConnectionError("websocket closed during handshake")
+            hdr += ch
         self.buf, self.id = b"", 0
         self.recv()
         self.send({"type": "auth", "access_token": TOKEN})

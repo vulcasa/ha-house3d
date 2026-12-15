@@ -185,12 +185,12 @@ export function watchTimers(config, { sources, tick }, { interval = 1000 } = {})
   const memo = new Map();
   let stopped = false;
   const refind = async () => {
+    if (document.hidden) return;
     try { src = await findTimers(config); } catch { src = new Map(); }
     if (!stopped) sources?.(src);
   };
-  refind();
-  const again = setInterval(refind, 10 * 60 * 1000);
-  const t = setInterval(() => {
+  const step = () => {
+    if (document.hidden) return;
     const st = getHass()?.states;
     if (!st || !src.size) return;
     const active = new Map();
@@ -199,6 +199,11 @@ export function watchTimers(config, { sources, tick }, { interval = 1000 } = {})
       if (now) active.set(id, now);
     }
     tick?.(active);
-  }, interval);
-  return () => { stopped = true; clearInterval(t); clearInterval(again); };
+  };
+  const onVisible = () => { if (!document.hidden) step(); };
+  refind();
+  const again = setInterval(refind, 10 * 60 * 1000);
+  const t = setInterval(step, interval);
+  document.addEventListener('visibilitychange', onVisible);
+  return () => { stopped = true; clearInterval(t); clearInterval(again); document.removeEventListener('visibilitychange', onVisible); };
 }

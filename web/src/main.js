@@ -85,7 +85,7 @@ function mountFpsBadge(world, panel) {
     boxShadow: '0 4px 14px rgba(0, 0, 0, 0.35)',
   } }, text);
   if (QUALITY.software) {
-    const soft = h('span', { i18n: false, style: { color: '#ffcf6b' } }, '· 软件渲染');
+    const soft = h('span', { i18n: false, style: { color: '#ffcf6b' } }, `· ${tr('Software rendering')}`);
     badge.append(soft);
   }
   badge.title = `house3d debug · quality: ${QUALITY.low ? 'low' : 'high'} (${QUALITY.source})`
@@ -138,7 +138,7 @@ function fatal(title, error, actions = []) {
     },
   }, action.label))) : null;
   app.replaceChildren(h('div.fatal', h('h1', title),
-    'The floor plan could not be loaded. Fix the file and reload, or pick another plan from the menu bar icon.',
+    'The floor plan could not be loaded. Restore the previous version, open the demo home, or reload.',
     code, row));
   post('ready', { error: String(error?.message || error) });
 }
@@ -203,7 +203,7 @@ export async function reloadPlan() {
       raw = structuredClone(await loadRawConfig());
     } catch (error) {
       // Home Assistant refused the read: keep showing the old plan rather than a blank stage.
-      before.panel?.toast?.(`Could not re-read the plan: ${error?.message || error}`, true);
+      before.panel?.toast?.(tf('Could not re-read the plan: {error}', { error: error?.message || error }));
       return false;
     }
     if (mounted !== before) return false; // something else remounted while we read
@@ -213,7 +213,7 @@ export async function reloadPlan() {
     return true;
   } catch (error) {
     console.warn('[house3d] could not rebuild the view from the saved plan', error);
-    mounted?.panel?.toast?.(`Could not rebuild the view: ${error?.message || error}`, true);
+    mounted?.panel?.toast?.(tf('Could not rebuild the view: {error}', { error: error?.message || error }));
     return false;
   } finally {
     reloading = false;
@@ -232,6 +232,7 @@ function mountView(raw, config, level = null) {
 
   const store = createStore(config);
   view.store = store;
+  view.offs.push(() => store.dispose());
   bindPlan(config);
   const linked = [...config.lights, ...config.acs].some(isLinked);
   // Never invent a starting state for real hardware: it reports its own.
@@ -259,6 +260,7 @@ function mountView(raw, config, level = null) {
     },
   });
   view.panel = panel;
+  view.offs.push(() => panel.dispose());
 
   try {
     world = createWorld(panel.canvas, config, store, {
@@ -386,6 +388,7 @@ function mountView(raw, config, level = null) {
   const card = panel.canvas.closest('.card');
   const pull = isPhone ? createPullUp({ root, card, header: card.querySelector('.top'), stage: card.querySelector('.stage'),
     panel: card.querySelector('.panel'), sheet: card.querySelector('.sheet') }) : null;
+  if (pull) view.offs.push(() => pull.dispose());
   function applyLayout() {
     if (!isPhone) return;
     // Inside Home Assistant the card is narrower than the window (sidebar + panel padding): size

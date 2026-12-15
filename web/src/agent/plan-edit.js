@@ -2,17 +2,20 @@
 // written on disk. Nothing here touches the page, so it runs (and is tested) under Node too.
 // Kept for the scan-proposal path: the scan page will propose plan edits through these operations.
 import { normalize, LIGHT_KINDS, FLOOR_KINDS, LINK_FIELDS, isLinked, levelsOf } from '../config.js';
-import { FURNITURE_TYPES, footprint } from '../three/furniture.js';
+import { FURNITURE_TYPES, footprint, KITCHEN_SPEC, COOKTOPS, SINKS } from '../three/furniture.js';
 import { CABINET_FAMILIES, CABINET_HANDLES, CABINET_KINDS } from '../three/cabinet.js';
 
 export const SCENE_ICONS = ['sun', 'sofa', 'film', 'moon', 'door', 'bed', 'tv', 'sparkles'];
 export const WALLS = ['north', 'south', 'east', 'west'];
-// house3d CABINET: everything a cabinet carries. Without these an AI edit silently drops the
-// family, the front modules and the worktop (B10 in ROADMAP.md).
-const FURNITURE_KEYS = ['type', 'pos', 'rot', 'width', 'height', 'depth', 'size', 'color', 'chairs', 'stools', 'upper', 'level',
-  'family', 'plinth', 'top', 'body', 'handle', 'modules'];
-const LIGHT_KEYS = ['id', 'name', 'room', 'type', 'pos', 'y', 'rot', 'length', 'capabilities', 'color'];
-const AC_KEYS = ['id', 'name', 'room', 'wall', 'pos', 'y', 'min', 'max'];
+// house3d B10/CABINET: every furniture field the renderer honours (including wall-unit `y` and
+// B8/B9 parametric kitchen fields), so an AI edit never silently strips them.
+const FURNITURE_KEYS = ['type', 'pos', 'y', 'rot', 'width', 'height', 'depth', 'size', 'color', 'chairs', 'stools',
+  'upper', 'uppers', 'counterHeight', 'counterThickness', 'counterOverhang', 'cooktop', 'sink', 'backsplash',
+  'level', 'family', 'plinth', 'top', 'body', 'handle', 'modules'];
+const LIGHT_KEYS = ['id', 'name', 'room', 'type', 'pos', 'y', 'rot', 'length', 'height', 'capabilities', 'color',
+  'led', 'poweredBy', 'critical', 'confirm', 'confirmOff', 'hasLight', 'lightString', 'fanString', 'stackedOn',
+  'dock', 'mode', 'ySnap', 'remote', 'volumeScript', 'tvColour', 'follow', 'presence', 'moving', 'distance', 'inBed'];
+const AC_KEYS = ['id', 'name', 'room', 'type', 'wall', 'pos', 'y', 'min', 'max'];
 
 export class PlanEditError extends Error {}
 
@@ -56,6 +59,7 @@ function cleanFurniture(item, where) {
   const out = pick(item, FURNITURE_KEYS);
   out.pos = out.pos.map(round);
   if (out.rot != null) { if (!isNum(out.rot)) fail(`${where}: "rot" must be a number of degrees`); out.rot = Math.round(out.rot); }
+  if (out.y != null) { if (!(isNum(out.y) && out.y >= 0 && out.y < 6)) fail(`${where}: "y" must be metres between 0 and 6`); out.y = round(out.y); }
   for (const k of ['width', 'height', 'depth']) {
     if (out[k] != null && !(isNum(out[k]) && out[k] > 0.1 && out[k] < 12)) fail(`${where}: "${k}" must be metres between 0.1 and 12`);
   }
@@ -84,6 +88,15 @@ function cleanFurniture(item, where) {
     if (out[k] != null && !(Number.isInteger(out[k]) && out[k] >= 0 && out[k] <= 12)) fail(`${where}: "${k}" must be a whole number 0–12`);
   }
   if (out.upper != null) out.upper = Boolean(out.upper);
+  if (out.uppers != null) out.uppers = Boolean(out.uppers);
+  if (out.backsplash != null) out.backsplash = Boolean(out.backsplash);
+  for (const [k, spec] of Object.entries(KITCHEN_SPEC)) {
+    if (out[k] != null && !(isNum(out[k]) && out[k] >= spec.min && out[k] <= spec.max)) {
+      fail(`${where}: "${k}" must be metres between ${spec.min} and ${spec.max}`);
+    }
+  }
+  if (out.cooktop != null && !COOKTOPS.includes(out.cooktop)) fail(`${where}: "cooktop" must be one of ${COOKTOPS.join(', ')}`);
+  if (out.sink != null && !SINKS.includes(out.sink)) fail(`${where}: "sink" must be one of ${SINKS.join(', ')}`);
   if (out.rot === 0) delete out.rot;
   return out;
 }
@@ -157,6 +170,11 @@ export function applyOperations(raw, operations) {
         if (op.floor != null && !FLOOR_KINDS.includes(op.floor)) fail(`${where}: "floor" must be one of ${FLOOR_KINDS.join(', ')}`);
         const room = { id: op.id, name: String(op.name || op.id), rect: checkRect(op.rect, where), floor: op.floor || 'oak' };
         if (op.level != null) room.level = String(op.level);
+        if (op.partOf != null) room.partOf = String(op.partOf);
+        if (op.floorRaise != null) {
+          if (!(isNum(op.floorRaise) && op.floorRaise >= 0)) fail(`${where}: "floorRaise" must be metres >= 0`);
+          room.floorRaise = round(op.floorRaise);
+        }
         plan.rooms.push(room);
         changes.push(`added room ${op.name || op.id}`);
         break;
@@ -202,6 +220,10 @@ export function applyOperations(raw, operations) {
         if (op.floor != null) {
           if (!FLOOR_KINDS.includes(op.floor)) fail(`${where}: "floor" must be one of ${FLOOR_KINDS.join(', ')}`);
           room.floor = op.floor;
+        }
+        if (op.floorRaise != null) {
+          if (!(isNum(op.floorRaise) && op.floorRaise >= 0)) fail(`${where}: "floorRaise" must be metres >= 0`);
+          if (op.floorRaise === 0) delete room.floorRaise; else room.floorRaise = round(op.floorRaise);
         }
         changes.push(`updated room ${room.name}`);
         break;
@@ -377,26 +399,29 @@ export const FURNITURE_GUIDE = {
   armchair: 'armchair; option color',
   coffeeTable: 'low coffee table; option width',
   rug: 'flat rug; options size [w, d], color',
-  tv: 'TV on a low media console; option width',
-  sideboard: 'sideboard / low cabinet; option width',
-  diningSet: 'dining table with chairs around it; options width, chairs',
-  island: 'kitchen island with stools on its front side; options width, stools',
-  kitchen: 'run of kitchen base cabinets with counter, sink and hob; options width, upper (wall cabinets, default true)',
-  fridge: 'tall fridge',
-  bed: 'bed with headboard; options width (mattress), color (bedding)',
-  nightstand: 'nightstand',
-  dresser: 'chest of drawers; option width',
+  tv: 'TV on a low media console; options width, depth',
+  tvStand: 'low TV media console without a TV; options width, depth',
+  sideboard: 'sideboard / low cabinet; options width, depth',
+  diningSet: 'dining table with chairs around it; options width, depth, chairs',
+  island: 'kitchen island with stools on its front side; options width, depth, stools',
+  kitchen: 'run of kitchen base cabinets with counter, sink and hob; options width, depth, uppers (wall cabinets, default true), counterHeight (0.85-1.0), counterThickness (0.02-0.08), counterOverhang (0-0.1), cooktop (none|gas|induction), sink (none|single|double), backsplash (bool)',
+  fridge: 'tall fridge; option depth',
+  bed: 'bed with headboard; options width (mattress), depth, color (bedding)',
+  nightstand: 'nightstand; option depth',
+  dresser: 'chest of drawers; options width, depth',
   plant: 'potted plant; option height',
-  vanity: 'bathroom vanity with basin and mirror; option width',
-  bathtub: 'bathtub',
-  toilet: 'toilet',
-  desk: 'desk; option width',
-  wardrobe: 'wardrobe; options width, height',
-  bookshelf: 'open bookshelf with books; options width, height',
+  vanity: 'bathroom vanity with basin and mirror; options width, depth',
+  bathtub: 'bathtub; option depth',
+  toilet: 'toilet; option depth',
+  showerHead: 'wall-mounted shower head; options width (0.12-0.6), height (1.4-2.6)',
+  showerGlass: 'freestanding glass shower screen/door; options width, depth, height',
+  desk: 'desk; options width, depth',
+  wardrobe: 'wardrobe; options width, depth, height',
+  bookshelf: 'open bookshelf with books; options width, depth, height',
   stairs: 'straight stairs up to the floor above, climbing towards the back (north at rot 0); options width, depth (its length)',
   // house3d CABINET (docs/CABINET.zh-CN.md): one parametric type for fitted and free-standing
   // storage. `modules` is the front, left to right; widths are only needed for unequal slices.
-  cabinet: 'custom cabinet; options family (wardrobe, base, wall, tall, sideboard, vanity), width, depth, height, plinth, top (worktop colour or false), color (door fronts), body, handle (bar, knob, none), modules [{kind: door|drawer|open, w? (metres, only for unequal slices), n? (drawers 1-4), shelves? (open 0-4)}] left to right',
+  cabinet: 'custom cabinet; options family (wardrobe, base, wall, tall, sideboard, vanity), width, depth, height, y (hanging height for wall units), plinth, top (worktop colour or false), color (door fronts), body, handle (bar, knob, none), modules [{kind: door|drawer|open, w? (metres, only for unequal slices), n? (drawers 1-4), shelves? (open 0-4)}] left to right',
 };
 
 export function furnitureCatalog() {

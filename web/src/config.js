@@ -39,7 +39,7 @@ const SMART_DEVICE_TYPES = ['vacuum', 'curtain'];
 export const VACUUM_MODES = ['docked', 'cleaning', 'returning', 'paused', 'error', 'idle'];
 export const CURTAIN_MODES = ['center', 'left', 'right'];
 // house3d: fixtures that stand on the floor, so a room's raised floor lifts the whole model.
-const FLOOR_FIXTURES = new Set(['floor', 'floorFan', 'fan', 'appliance', 'washer', 'dryer', 'fridge', 'bike']);
+const FLOOR_FIXTURES = new Set(['floor', 'floorFan', 'fan', 'appliance', 'washer', 'dryer', 'fridge', 'bike', 'vacuum']);
 // house3d: stacked laundry. A washer or dryer may stand on the other one: its "stackedOn" names the
 // unit below it, and only its height comes from the stack (X/Z stay independent). Its y is the lower
 // unit's height; three/lights.js draws the unit 2 cm higher, on the stacking kit in the gap.

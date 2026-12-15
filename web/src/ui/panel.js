@@ -180,12 +180,13 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   const homeRoom = () => { try { return localStorage.getItem(HOME_KEY) || null; } catch { return null; } };
   const setHomeRoom = (id) => { try { if (id) localStorage.setItem(HOME_KEY, id); else localStorage.removeItem(HOME_KEY); } catch { /* private mode */ } };
   let lastTouch = Date.now();
-  for (const t of ['pointerdown', 'keydown', 'wheel']) root.addEventListener(t, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
+  const onActivity = () => { lastTouch = Date.now(); };
+  for (const t of ['pointerdown', 'keydown', 'wheel']) root.addEventListener(t, onActivity, { capture: true, passive: true });
   function goHome() {
     const home = homeRoom();
     if (home && roomButtons.has(home) && ui.room !== home) selectRoom(home);
   }
-  setInterval(() => { if (!ui.sheet && homeRoom() && Date.now() - lastTouch > HOME_IDLE) goHome(); }, 15000);
+  const homeTimer = setInterval(() => { if (!ui.sheet && homeRoom() && Date.now() - lastTouch > HOME_IDLE) goHome(); }, 15000);
 
   const roomButtons = new Map();
   for (const r of [{ id: 'all', name: 'All' }, ...config.rooms.filter((x) => !x.hidden && x.active !== false)]) {
@@ -413,17 +414,21 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
   const isMediaCfg = (cfg) => ['tv', 'soundbar'].includes(cfg?.type) || (cfg?.link?.id || '').startsWith('media_player.');
   const needsConfirm = (cfg, on) => (cfg?.confirm === true || (isMediaCfg(cfg) && cfg?.confirm !== false)) || (!on && cfg?.confirmOff === true);
   let confirmFocus = null;
+  let closeConfirm = null;
   function confirmPower(cfg, on, run) {
     if (!needsConfirm(cfg, on)) { run(); return; }
+    closeConfirm?.();
     confirmFocus = document.activeElement;
     const onKey = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
     const close = () => {
+      if (closeConfirm === close) closeConfirm = null;
       document.removeEventListener('keydown', onKey, true);
       confirmEl.classList.add('hidden');
       confirmEl.replaceChildren();
       confirmFocus?.focus?.();
       confirmFocus = null;
     };
+    closeConfirm = close;
     confirmEl.replaceChildren(h('div.confirm-box',
       h('div.confirm-title', on ? tf('Turn {name} on?', { name: cfg.name }) : tf('Turn {name} off?', { name: cfg.name })),
       h('div.confirm-actions',
@@ -1297,10 +1302,11 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     card.style.setProperty('--mood', m);
   }
 
-  store.on(() => update());
-  window.addEventListener('keydown', (ev) => {
+  const unsubStore = store.on(() => update());
+  const onWindowKeydown = (ev) => {
     if (ev.key === 'Escape' && !closeSheet()) onMenu(null, 'escape');
-  });
+  };
+  window.addEventListener('keydown', onWindowKeydown);
 
   layoutTiles();
   update();
@@ -1406,5 +1412,17 @@ export function createPanel(root, config, store, { onFocus, onMenu }) {
     },
     toast,
     anchorMenu: clip,
+    /** house3d: releases intervals, listeners and open dialogs when main.js rebuilds the viewer. */
+    dispose() {
+      clearInterval(homeTimer);
+      clearInterval(sheetTimer);
+      sheetTimer = 0;
+      clearTimeout(toastEl.timer);
+      clearTimeout(card.relayoutTimer);
+      closeConfirm?.();
+      unsubStore();
+      window.removeEventListener('keydown', onWindowKeydown);
+      for (const t of ['pointerdown', 'keydown', 'wheel']) root.removeEventListener(t, onActivity, { capture: true });
+    },
   };
 }

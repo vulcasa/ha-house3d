@@ -3,6 +3,11 @@
 import * as THREE from 'three';
 import { box, cyl, mat, at } from './kit.js';
 import { makeTimerBadge } from './timer.js';
+import { QUALITY } from './quality.js';
+
+// house3d: on low-power wall tablets, spinning fans / drums / vacuum motion settle after a short
+// visual confirmation window (like AC airflow in ac.js) so the demand-driven loop can reach idle.
+const LOW_POWER_ANIM_MS = 10000;
 
 const STOPS = [
   [2200, new THREE.Color('#ff9438')],
@@ -743,6 +748,7 @@ export class LightUnit {
     }
     lightColor(state, this.goalColor);
     this.delay = delay;
+    if (QUALITY.low) this.animUntil = performance.now() + LOW_POWER_ANIM_MS;
     if (instant) {
       this.level = this.goal;
       this.color.copy(this.goalColor);
@@ -798,7 +804,8 @@ export class LightUnit {
       this.badge.sprite.scale.setScalar(0.024 * (1 + 0.08 * Math.sin(this.timerClock * 6)));
       extra = true;
     } else if (this.badge) this.badge.sprite.scale.setScalar(0.024);
-    if (this.spins.length && this.spinOn && this.level > 0.02) {
+    const lowPowerAlive = !QUALITY.low || performance.now() < (this.animUntil || 0);
+    if (this.spins.length && this.spinOn && this.level > 0.02 && lowPowerAlive) {
       for (const s of this.spins) s.rotation[this.spinAxis] += dt * 9 * this.level;
       extra = true;
     }
@@ -807,22 +814,24 @@ export class LightUnit {
     if (this.cfg.type === 'vacuum') {
       const mode = this.state?.mode || 'idle';
       const active = mode === 'cleaning' || mode === 'returning';
-      this.vacClock = (this.vacClock || 0) + dt;
       const dock = this.dockOffset || [0, 0];
-      // cleaning wanders a little; returning heads for the dock; paused and idle hold still.
-      const tx = mode === 'docked' || mode === 'returning' ? dock[0]
-        : active ? Math.sin(this.vacClock * 0.5) * 0.1 : this.model.position.x;
-      const tz = mode === 'docked' || mode === 'returning' ? dock[1]
-        : active ? Math.cos(this.vacClock * 0.37) * 0.07 : this.model.position.z;
-      const lift = mode === 'docked' ? 0.012 : 0;
-      const k = 1 - Math.exp(-dt * 2.4);
-      const moved = Math.abs(tx - this.model.position.x) > 0.002 || Math.abs(tz - this.model.position.z) > 0.002;
-      this.model.position.x += (tx - this.model.position.x) * k;
-      this.model.position.z += (tz - this.model.position.z) * k;
-      this.model.position.y += (this.pivotY + lift - this.model.position.y) * k;
-      const heading = mode === 'docked' ? 0 : active ? Math.sin(this.vacClock * 0.8) * 0.55 : Math.sin(this.vacClock * 0.3) * 0.08;
-      this.model.rotation.y += (heading - this.model.rotation.y) * (1 - Math.exp(-dt * 3));
-      if (active || moved) extra = true;
+      if (lowPowerAlive || mode === 'docked' || mode === 'returning') {
+        this.vacClock = (this.vacClock || 0) + dt;
+        // cleaning wanders a little; returning heads for the dock; paused and idle hold still.
+        const tx = mode === 'docked' || mode === 'returning' ? dock[0]
+          : active ? Math.sin(this.vacClock * 0.5) * 0.1 : this.model.position.x;
+        const tz = mode === 'docked' || mode === 'returning' ? dock[1]
+          : active ? Math.cos(this.vacClock * 0.37) * 0.07 : this.model.position.z;
+        const lift = mode === 'docked' ? 0.012 : 0;
+        const k = 1 - Math.exp(-dt * 2.4);
+        const moved = Math.abs(tx - this.model.position.x) > 0.002 || Math.abs(tz - this.model.position.z) > 0.002;
+        this.model.position.x += (tx - this.model.position.x) * k;
+        this.model.position.z += (tz - this.model.position.z) * k;
+        this.model.position.y += (this.pivotY + lift - this.model.position.y) * k;
+        const heading = mode === 'docked' ? 0 : active ? Math.sin(this.vacClock * 0.8) * 0.55 : Math.sin(this.vacClock * 0.3) * 0.08;
+        this.model.rotation.y += (heading - this.model.rotation.y) * (1 - Math.exp(-dt * 3));
+        if ((active && lowPowerAlive) || moved) extra = true;
+      }
     }
     return this.step(dt) || extra;
   }

@@ -62,10 +62,14 @@ export function createStore(config) {
 
   for (const l of config.lights) if (hasFixedColour(l)) Object.assign(state.lights[l.id], ledState(l));
 
+  let disposed = false;
   let saveTimer = 0;
   function persist() {
+    if (disposed) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
+      saveTimer = 0;
+      if (disposed) return;
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({ home: config.name, ...state, features }));
       } catch { /* ignore */ }
@@ -119,10 +123,15 @@ export function createStore(config) {
     intent.set(id, g);
   }
   function release(kind, id) {
+    if (disposed) return;
     const g = intent.get(id);
     if (!g) return;
     clearTimeout(g.timer);
-    g.timer = setTimeout(() => { if (intent.get(id) === g) intent.delete(id); store.onSettled?.(id); }, HOLD[kind]);
+    g.timer = setTimeout(() => {
+      if (disposed) return;
+      if (intent.get(id) === g) intent.delete(id);
+      store.onSettled?.(id);
+    }, HOLD[kind]);
   }
   /** A remote patch minus the keys a local change still owns. */
   function screen(id, patch) {
@@ -151,21 +160,27 @@ export function createStore(config) {
       slot.before = { ...before, ...slot.before }; // the oldest value is the one to return to
       return;
     }
-    const entry = { pending: null, before: null };
+    const entry = { pending: null, before: null, timer: 0 };
     outbox.set(id, entry);
     run(kind, id, patch, before, entry);
   }
 
   function run(kind, id, patch, before, entry) {
+    if (disposed) return;
     const started = performance.now();
     transmit(kind, id, patch)
-      .catch((error) => rollback(kind, id, patch, before, entry, error))
-      .then(() => setTimeout(() => {
-        if (!entry.pending) { outbox.delete(id); release(kind, id); return; }
-        const [next, prior] = [entry.pending, entry.before];
-        entry.pending = entry.before = null;
-        run(kind, id, next, prior, entry);
-      }, Math.max(0, COOL_DOWN[kind] - (performance.now() - started))));
+      .catch((error) => { if (!disposed) rollback(kind, id, patch, before, entry, error); })
+      .then(() => {
+        if (disposed) return;
+        entry.timer = setTimeout(() => {
+          entry.timer = 0;
+          if (disposed) return;
+          if (!entry.pending) { outbox.delete(id); release(kind, id); return; }
+          const [next, prior] = [entry.pending, entry.before];
+          entry.pending = entry.before = null;
+          run(kind, id, next, prior, entry);
+        }, Math.max(0, COOL_DOWN[kind] - (performance.now() - started)));
+      });
   }
 
   function rollback(kind, id, patch, before, entry, error) {
@@ -398,7 +413,8 @@ export function createStore(config) {
 
   // Without real sensors the room temperature is simulated: it drifts towards the
   // set-point while an AC runs and back towards the outdoor-ish ambient when it is off.
-  setInterval(() => {
+  const tickTimer = setInterval(() => {
+    if (disposed) return;
     let any = false;
     for (const [id, a] of Object.entries(state.acs)) {
       const cfg = acCfg.get(id);
@@ -411,6 +427,20 @@ export function createStore(config) {
     }
     if (any) { for (const fn of listeners) fn({ type: 'tick' }); persist(); }
   }, 3000);
+
+  /** house3d: frees the simulated-temp interval and pending timers when the viewer rebuilds. */
+  store.dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearInterval(tickTimer);
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    for (const g of intent.values()) clearTimeout(g.timer);
+    intent.clear();
+    for (const entry of outbox.values()) clearTimeout(entry.timer);
+    outbox.clear();
+    listeners.clear();
+  };
 
   return store;
 }

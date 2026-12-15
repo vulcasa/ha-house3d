@@ -204,10 +204,12 @@ export function createPullUp({ root, card, header, stage, panel, sheet }) {
     box.addEventListener('wheel', onWheel, { passive: false });
   }
 
-  for (const t of ['pointerdown', 'keydown', 'wheel']) root.addEventListener(t, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
-  setInterval(() => { if (full && Date.now() - lastTouch > IDLE) setFull(false); }, 15000);
+  const onActivity = () => { lastTouch = Date.now(); };
+  for (const t of ['pointerdown', 'keydown', 'wheel']) root.addEventListener(t, onActivity, { capture: true, passive: true });
+  const idleTimer = setInterval(() => { if (full && Date.now() - lastTouch > IDLE) setFull(false); }, 15000);
   // The header can change height (a rotated screen): keep full exactly under it.
-  window.addEventListener('resize', () => { if (full) place(fullTop()); });
+  const onResize = () => { if (full) place(fullTop()); };
+  window.addEventListener('resize', onResize);
 
   return {
     /** On in the stacked layout only; side by side, the controls already have the full height. */
@@ -218,5 +220,14 @@ export function createPullUp({ root, card, header, stage, panel, sheet }) {
     },
     get full() { return full; },
     setFull,
+    /** house3d: releases global listeners and the idle interval when the viewer rebuilds. */
+    dispose() {
+      clearInterval(idleTimer);
+      window.removeEventListener('resize', onResize);
+      for (const t of ['pointerdown', 'keydown', 'wheel']) root.removeEventListener(t, onActivity, { capture: true });
+      root.classList.remove('pullable', 'pull-full', 'pull-up', 'pulling');
+      place(null);
+      grip.remove();
+    },
   };
 }

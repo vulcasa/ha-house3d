@@ -99,6 +99,10 @@ async function build() {
       byRoom.get(l.room).push(id);
     } else if (domain === 'switch') {
       put(id, ON.has(id) ? 'on' : 'off', { friendly_name: l.name });
+    } else if (domain === 'vacuum') {
+      put(id, 'docked', { friendly_name: l.name, battery_level: 92 });
+    } else if (domain === 'cover') {
+      put(id, 'open', { friendly_name: l.name, current_position: 80, device_class: 'curtain' });
     } else if (domain === 'media_player') {
       if (l.type === 'tv') {
         put(id, 'playing', { friendly_name: l.name, app_name: 'Demo Player', media_title: 'Northern lights in 4K', volume_level: 0.25,
@@ -286,6 +290,18 @@ async function callService(domain, service, data = {}, target = {}) {
     } else if (service === 'set_value' && (d === 'input_number' || d === 'number')) {
       put(id, String(data.value), attrs(id));
       for (const t of autoOff) if (id.endsWith('_turn_off_in')) t.arm();
+    } else if (domain === 'vacuum') {
+      const next = { start: 'cleaning', pause: 'paused', return_to_base: 'docked', stop: 'idle' }[service];
+      if (next) put(id, next, attrs(id));
+    } else if (domain === 'cover') {
+      const a = attrs(id);
+      if (service === 'open_cover') { a.current_position = 100; put(id, 'open', a); }
+      else if (service === 'close_cover') { a.current_position = 0; put(id, 'closed', a); }
+      else if (service === 'set_cover_position' && Number.isFinite(Number(data.position))) {
+        const pos = clamp(Math.round(Number(data.position)), 0, 100);
+        a.current_position = pos;
+        put(id, pos > 0 ? 'open' : 'closed', a);
+      }
     } else if (domain === 'script' && service === 'turn_on') {
       // a soundbar volume step script: change the soundbar a little (the only script the demo plan uses)
       const sb = Object.keys(states).find((e) => e.startsWith('media_player.') && states[e].attributes.sound_mode_list);
@@ -299,6 +315,10 @@ async function callService(domain, service, data = {}, target = {}) {
 
 /* ---------- websocket commands ---------- */
 async function callWS(msg) {
+  if (msg.type === 'lovelace/dashboards/list') {
+    return [{ url_path: 'house3d-data' }, { url_path: 'house3d-scans' }];
+  }
+  if (msg.type === 'lovelace/dashboards/create') return null;
   if (msg.type === 'lovelace/config') {
     if (!store[msg.url_path]) throw { code: 'config_not_found', message: 'Not saved yet' };
     return store[msg.url_path];
