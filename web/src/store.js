@@ -146,14 +146,17 @@ export function createStore(config) {
   }
 
   function transmit(kind, id, patch) {
-    if (!canCommand()) return Promise.resolve();
+    if (disposed || !canCommand()) return Promise.resolve();
     const current = kind === 'light' ? state.lights[id] : state.acs[id];
     const sent = call('command', { kind, id, patch, state: { ...current } });
-    // Never let a lost reply block the device for good.
-    return Promise.race([sent, new Promise((resolve) => setTimeout(resolve, 20000))]);
+    // Never let a lost reply block the device for good; clear the fallback once `sent` settles.
+    let t = 0;
+    const timeout = new Promise((resolve) => { t = setTimeout(resolve, 20000); });
+    return Promise.race([sent, timeout]).finally(() => clearTimeout(t));
   }
 
   function dispatch(kind, id, patch, before) {
+    if (disposed) return;
     const slot = outbox.get(id);
     if (slot) {
       slot.pending = { ...slot.pending, ...patch };

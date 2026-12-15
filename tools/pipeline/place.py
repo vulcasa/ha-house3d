@@ -12,7 +12,7 @@
    items of the same kind (Hungarian). The result is a proposal: moves for matched items,
    additions for unmatched finds. Nothing is changed here; the editor shows it for review.
 """
-import argparse, json, pathlib, math
+import argparse, json, os, pathlib, math
 import numpy as np
 import cv2
 
@@ -20,6 +20,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("recon"); ap.add_argument("photos"); ap.add_argument("plan"); ap.add_argument("room")
 ap.add_argument("--out", default=None)
 ap.add_argument("--debug", default=None, help="write an overlay PNG here")
+ap.add_argument("--device", default="cuda", help="torch device (default: cuda)")
+ap.add_argument("--model-revision", default=os.environ.get("OWLV2_REVISION"), help="optional Hugging Face model revision")
 a = ap.parse_args()
 recon = pathlib.Path(a.recon)
 R = np.load(recon / "recon.npz", allow_pickle=False)
@@ -102,6 +104,8 @@ for _, (k, s, tx, tz) in cands[:60]:
             sc = score(q) * recall(q) * cin
             if sc > best[0]:
                 best = (sc, (k, s, tx + dx, tz + dz))
+if best[1] is None:
+    raise RuntimeError(f"could not align reconstructed wall points to room '{a.room}' (no candidate kept cameras inside the room)")
 k, s, tx, tz = best[1]
 th = k * math.pi / 2
 Rk = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
@@ -128,10 +132,13 @@ QUERIES = {   # query -> (plan category, min score)
     "a bicycle": ("bicycle", 0.3),
 }
 texts = list(QUERIES)
-dev = "cuda"
+dev = a.device
 if not (recon / "detections.json").exists():
-    proc = Owlv2Processor.from_pretrained("google/owlv2-base-patch16-ensemble")
-    model = Owlv2ForObjectDetection.from_pretrained("google/owlv2-base-patch16-ensemble").to(dev).eval()
+    if dev.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU not available for OWLv2; install CUDA-enabled PyTorch or pass --device cpu")
+    load_kw = {"revision": a.model_revision} if a.model_revision else {}
+    proc = Owlv2Processor.from_pretrained("google/owlv2-base-patch16-ensemble", **load_kw)
+    model = Owlv2ForObjectDetection.from_pretrained("google/owlv2-base-patch16-ensemble", **load_kw).to(dev).eval()
 
 dets = []   # dict(cat, score, view, xyz)
 cache = recon / "detections.json"

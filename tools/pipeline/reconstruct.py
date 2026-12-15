@@ -14,7 +14,7 @@ and <out_dir>/topdown.png, a plan view of the walls for a quick look.
 Scale: VGGT's units are arbitrary. The floor and ceiling are found as the two big horizontal
 planes, and their gap is set to the plan's ceiling height (default 2.6 m).
 """
-import argparse, pathlib, sys
+import argparse, os, pathlib, sys
 import numpy as np
 import torch
 
@@ -22,6 +22,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("photos"); ap.add_argument("out")
 ap.add_argument("--ceiling", type=float, default=2.6)
 ap.add_argument("--conf", type=float, default=2.0, help="min VGGT confidence for geometry fits")
+ap.add_argument("--device", default="cuda", help="torch device (default: cuda)")
+ap.add_argument("--model-revision", default=os.environ.get("VGGT_REVISION"), help="optional Hugging Face model revision")
 a = ap.parse_args()
 out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
 
@@ -30,11 +32,17 @@ from vggt.utils.load_fn import load_and_preprocess_images
 from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
 paths = sorted(str(p) for p in pathlib.Path(a.photos).glob("*.jpg"))
+if not paths:
+    raise RuntimeError(f"no .jpg photos found in {a.photos}")
 print(f"{len(paths)} photos", flush=True)
-dev = "cuda"
-model = VGGT.from_pretrained("facebook/VGGT-1B").to(dev).eval()
+dev = a.device
+if dev.startswith("cuda") and not torch.cuda.is_available():
+    raise RuntimeError("CUDA GPU not available; install CUDA-enabled PyTorch or pass --device cpu")
+load_kw = {"revision": a.model_revision} if a.model_revision else {}
+model = VGGT.from_pretrained("facebook/VGGT-1B", **load_kw).to(dev).eval()
 imgs = load_and_preprocess_images(paths, mode="pad").to(dev)          # (S,3,518,518), whole photo kept
-with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
+amp = torch.autocast("cuda", dtype=torch.bfloat16) if dev.startswith("cuda") else torch.autocast("cpu", enabled=False)
+with torch.no_grad(), amp:
     pred = model(imgs[None])
 extr, intr = pose_encoding_to_extri_intri(pred["pose_enc"], imgs.shape[-2:])
 P = pred["world_points"][0].float().cpu().numpy()                     # (S,H,W,3), frame of camera 0 (OpenCV: y down)
@@ -72,12 +80,18 @@ span = np.percentile(h, 99) - np.percentile(h, 1)
 tol = span * 0.008
 floor_pts = pts[h < np.percentile(h, 25)]
 ceil_pts = pts[h > np.percentile(h, 80)]
-(nf, df), kf = ransac_plane(floor_pts, up0, tol=tol)
-(nc, dc), kc = ransac_plane(ceil_pts, up0, tol=tol)
+floor_fit, kf = ransac_plane(floor_pts, up0, tol=tol)
+ceil_fit, kc = ransac_plane(ceil_pts, up0, tol=tol)
+if floor_fit is None or ceil_fit is None:
+    raise RuntimeError("could not fit floor and ceiling planes from the photos (need clearer floor/ceiling views)")
+nf, df = floor_fit
+nc, dc = ceil_fit
 if nf @ up0 < 0: nf, df = -nf, -df
 if nc @ up0 < 0: nc, dc = -nc, -dc
 up = nf + nc; up /= np.linalg.norm(up)
 gap = abs((-dc) - (-df))                                               # plane offsets along the (shared) normal
+if gap <= 1e-4:
+    raise RuntimeError(f"degenerate floor-to-ceiling gap ({gap:.6f}); reconstruction failed to separate floor and ceiling")
 scale = a.ceiling / gap
 print(f"floor inliers {kf}, ceiling inliers {kc}, floor-ceiling gap {gap:.4f} units -> scale {scale:.3f} m/unit", flush=True)
 

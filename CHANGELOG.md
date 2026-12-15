@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Batched service calls (M1.11)**: "All off", scenes and room switches send one
+  `entity_id: [...]` call per identical service call instead of one request per device; a failed
+  batch is retried per entity so only the devices that refused roll back.
+- **Live capabilities (M1.7)**: a light's brightness / white / colour controls and a climate unit's
+  set-point range follow what Home Assistant reports, not what the plan recorded when it was linked.
+- **Furniture snaps to walls (M5.3)**: dragging a bed, sofa, desk, wardrobe, TV stand… settles its
+  back flush against the wall behind it (Alt-drag to place freely).
+- **`check_plan.py` checks every floor** (messages say `floor <id>`), with a two-floor fixture.
+- Editor: `placement.js`, `snapping.js` and `svg-marks.js` split out of `editor.js` (4,537 → 4,093 lines).
+- Fixes from the audit: view teardown no longer leaks timers/listeners, AI plan edits keep kitchen /
+  wall-cabinet / device fields, robot vacuums stand on raised floors, `devices-test.json` validates.
+- Tooling: `tools/ha_client.py` (one WebSocket client), unit tests (`npm test`, `unittest`), CI runs
+  them and the HACS single-file check; `three` pinned to 0.186.1; `docs/ARCHITECTURE.md`, `CONTRIBUTING.md`.
+
 ## v0.2.5 — 2026-12-10
 
 - **Wall clearance relaxed to 1 cm** (was 6 cm) for furniture in both the editor hints and

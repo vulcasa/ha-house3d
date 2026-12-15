@@ -6,7 +6,7 @@ export default defineConfig({
   // 5199 by default; PORT overrides it when that one is taken.
   server: { port: Number(process.env.PORT) || 5199, strictPort: true },
   build: {
-    target: 'safari17',
+    target: ['safari17', 'chrome103'],
     outDir: 'dist',
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,

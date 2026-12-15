@@ -8,11 +8,12 @@
     "build": "vite build",
     "build:demo": "vite build --config vite.demo.config.js",
     "build:hacs": "vite build --config vite.hacs.config.js",
-    "preview:demo": "vite preview --outDir dist-demo"
+    "preview:demo": "vite preview --outDir dist-demo",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "lucide": "^0.544.0",
-    "three": "^0.186.1"
+    "three": "0.186.1"
   },
   "devDependencies": {
     "vite": "^6.3.5"

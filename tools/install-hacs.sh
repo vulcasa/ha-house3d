@@ -89,6 +89,12 @@ fi
 case $CONTAINER in
   *[!A-Za-z0-9_.-]*) echo "Invalid container name: $CONTAINER" >&2; exit 2 ;;
 esac
+case "$WWW" in
+  *"'"*) echo "The --www path must not contain a single quote." >&2; exit 2 ;;
+esac
+case "$SSH_HOST" in
+  *"'"*) echo "The --ssh host must not contain a single quote." >&2; exit 2 ;;
+esac
 
 ART_NAME=$(basename "$ARTIFACT")
 ART_DIR=$(dirname "$ARTIFACT")

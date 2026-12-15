@@ -86,6 +86,28 @@ export function coverReading(s) {
   };
 }
 
+/** What a light entity can do now, from its `supported_color_modes`: ['brightness', 'temp', 'color']
+ *  (that order), or null when the entity does not say (off-line, not a light, no attribute). */
+export function lightCapabilities(s) {
+  if (offline(s) || !Array.isArray(s.attributes?.supported_color_modes)) return null;
+  const modes = s.attributes.supported_color_modes;
+  const caps = [];
+  if (modes.some((m) => m !== 'onoff')) caps.push('brightness');
+  if (modes.includes('color_temp')) caps.push('temp');
+  if (modes.some((m) => ['hs', 'xy', 'rgb', 'rgbw', 'rgbww'].includes(m))) caps.push('color');
+  return caps;
+}
+
+/** A climate entity's set-point range in whole °C, or null when it does not report a usable one. */
+export function climateRange(s) {
+  if (offline(s)) return null;
+  const a = s.attributes || {};
+  const unit = climateUnit(s.entity_id, s);
+  const min = Math.ceil(climateValue(a.min_temp, unit));
+  const max = Math.floor(climateValue(a.max_temp, unit));
+  return Number.isFinite(min) && Number.isFinite(max) && min < max ? { min, max } : null;
+}
+
 /** HA state object -> House Control light patch ({ on, brightness, temp, color }). */
 export function lightReading(s) {
   if (offline(s)) return null;
@@ -312,26 +334,86 @@ export function bindPlan(config) {
 
 export const isLinkedHere = (id) => devices.has(id);
 
+/** Tags a failed service call with the state keys it was responsible for (the store's rollback
+ *  reads `detail.failed`) and returns the error. */
+function annotate(error, domain, service, data, patch) {
+  const failed = keysForCall(domain, service, data, patch);
+  if (failed.length && error && typeof error === 'object') {
+    const detail = error.detail || {};
+    Object.defineProperty(error, 'detail', { value: { ...detail, failed }, configurable: true });
+  }
+  return error;
+}
+
+async function runCalls(hass, calls, patch) {
+  for (const [domain, service, data] of calls) {
+    const { entity_id, ...rest } = data;
+    try {
+      await hass.callService(domain, service, rest, { entity_id });
+    } catch (error) {
+      throw annotate(error, domain, service, data, patch);
+    }
+  }
+}
+
+// house3d (M1.11): "All off", a scene or a room switch fires one command per device in the same
+// tick. Commands that become the very same service call (same domain, service and data, only the
+// entity differs) are sent as ONE call with `entity_id: [...]`, instead of a request storm. Anything
+// more involved (a climate unit's several calls, the fade script) goes the old way, one by one.
+const BATCH_DELAY = 0;
+const UNBATCHABLE = new Set(['script']);
+
+/** Groups queued single-call commands that differ only in their entity.
+ *  items: [{ entity, call: [domain, service, data], patch }] -> [{ domain, service, rest, items }] */
+export function groupCalls(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const [domain, service, data] = item.call;
+    const { entity_id, ...rest } = data;
+    const key = UNBATCHABLE.has(domain) ? `${groups.size}|${item.entity}` : `${domain}.${service}|${JSON.stringify(rest)}`;
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = { domain, service, rest, items: [] });
+    g.items.push(item);
+  }
+  return [...groups.values()];
+}
+
+/** Sends the queue: a group of several entities is one call; if that call fails, each entity is
+ *  retried alone so only the devices that really refused are rolled back. */
+export async function flushBatch(hass, items) {
+  await Promise.all(groupCalls(items).map(async (g) => {
+    const one = (item) => runCalls(hass, [item.call], item.patch).then(item.resolve, item.reject);
+    if (g.items.length === 1) { await one(g.items[0]); return; }
+    const ids = [...new Set(g.items.map((i) => i.entity))];
+    try {
+      await hass.callService(g.domain, g.service, g.rest, { entity_id: ids });
+      for (const item of g.items) item.resolve();
+    } catch {
+      await Promise.all(g.items.map(one));
+    }
+  }));
+}
+
+let queue = [];
+let queueTimer = 0;
+
 /** Sends one store command to Home Assistant. Rejects when HA refuses, so the store rolls back. */
 export async function command({ id, patch, state }) {
   const dev = devices.get(id);
   const hass = getHass();
   if (!dev?.entity || !hass) return; // simulated device
   const calls = callsFor(dev.entity, patch, state, hass.states[dev.entity], hass.states);
-  for (const [domain, service, data] of calls) {
-    const { entity_id, ...rest } = data;
-    try {
-      await hass.callService(domain, service, rest, { entity_id });
-    } catch (error) {
-      // Only the keys this call carried are in doubt; the store's rollback reads `detail.failed`.
-      const failed = keysForCall(domain, service, data, patch);
-      if (failed.length) {
-        const detail = (error && typeof error === 'object') ? (error.detail || {}) : {};
-        Object.defineProperty(error, 'detail', { value: { ...detail, failed }, configurable: true });
-      }
-      throw error;
-    }
-  }
+  if (calls.length !== 1 || UNBATCHABLE.has(calls[0][0])) return runCalls(hass, calls, patch);
+  return new Promise((resolve, reject) => {
+    queue.push({ entity: dev.entity, call: calls[0], patch, resolve, reject });
+    if (queueTimer) return;
+    queueTimer = setTimeout(() => {
+      const items = queue;
+      queue = [];
+      queueTimer = 0;
+      flushBatch(getHass() || hass, items);
+    }, BATCH_DELAY);
+  });
 }
 
 // house3d: devices to report again at the next poll although their state object is unchanged
@@ -357,7 +439,7 @@ export function watch(apply, { interval = 250 } = {}) {
     if (stopped || document.hidden) return;
     const hass = getHass();
     if (!hass) return;
-    const update = { lights: {}, acs: {}, features: {} };
+    const update = { lights: {}, acs: {}, features: {}, caps: {}, ranges: {} };
     let any = false;
     for (const [id, dev] of devices) {
       const s = dev.entity ? hass.states[dev.entity] : null;
@@ -370,6 +452,8 @@ export function watch(apply, { interval = 250 } = {}) {
       if (dev.kind === 'light') {
         const r = lightReading(s);
         if (r) { update.lights[id] = r; any = true; }
+        const caps = dev.entity.startsWith('light.') ? lightCapabilities(s) : null;
+        if (caps) { update.caps[id] = caps; any = true; }
       } else if (dev.kind === 'vacuum') {
         const r = vacuumReading(s);
         if (r) { update.lights[id] = r; any = true; }
@@ -383,6 +467,8 @@ export function watch(apply, { interval = 250 } = {}) {
         if (room != null) patch.roomTemp = room;
         if (Object.keys(patch).length) { update.acs[id] = patch; any = true; }
         if (r) update.features[id] = r.features;
+        const range = climateRange(s);
+        if (range) { update.ranges[id] = range; any = true; }
       }
     }
     first = false;
@@ -456,10 +542,7 @@ export function listDevices() {
     const d = { service: LINK, id: eid, name: a.friendly_name || eid, room: areaOf(eid), online: !offline(s) };
     if (domain === 'light') {
       const modes = a.supported_color_modes || [];
-      const caps = [];
-      if (modes.some((m) => m !== 'onoff')) caps.push('brightness');
-      if (modes.includes('color_temp')) caps.push('temp');
-      if (modes.some((m) => ['hs', 'xy', 'rgb', 'rgbw', 'rgbww'].includes(m))) caps.push('color');
+      const caps = lightCapabilities({ ...s, state: 'on' }) || [];
       out.push({ ...d, kind: 'light', capabilities: caps, detail: `light · ${modes.join(', ') || 'on/off'}` });
     } else if (['switch', 'fan', 'input_boolean'].includes(domain)) {
       out.push({ ...d, kind: 'light', capabilities: [], detail: `${domain} · ${a.device_class || 'on/off'}` });

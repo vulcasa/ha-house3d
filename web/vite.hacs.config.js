@@ -26,7 +26,7 @@ export default defineConfig({
   // only, and a stray plans/demo.json would hide whether the demo really is bundled.
   publicDir: false,
   build: {
-    target: 'safari17',
+    target: ['safari17', 'chrome103'],
     outDir: resolve(__dirname, '../dist-hacs'),
     emptyOutDir: true,
     // No entry HTML and all CSS is inlined: nothing but the one module should be written.

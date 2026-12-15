@@ -7,82 +7,19 @@ Home Assistant, and writes the proposal back into the job, where the editor show
   HASS_URL=http://homeassistant.local:8123 HASS_TOKEN=... python worker.py [--once]
   (tools/pipeline/worker.ps1 passes both on from the environment)
 """
-import base64, json, os, pathlib, socket, ssl, struct, subprocess, sys, time, traceback, urllib.parse, urllib.request
+import json, os, pathlib, socket, subprocess, sys, time, traceback, urllib.parse, urllib.request
 from datetime import datetime
 
 URL = os.environ.get("HASS_URL", "http://homeassistant.local:8123").rstrip("/")
 TOKEN = os.environ["HASS_TOKEN"]
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from ha_client import HAWebSocket
+
 PY = sys.executable
 JOBS, PLAN = "house3d-scans", "house3d-data"
 WORK = ROOT / "build" / "scans"
 WORKER = socket.gethostname()
-
-
-class WS:
-    """Minimal websocket client for Home Assistant's /api/websocket (stdlib only)."""
-    def __init__(self):
-        u = urllib.parse.urlparse(URL)
-        secure = u.scheme == "https"
-        self.s = socket.create_connection((u.hostname, u.port or (443 if secure else 80)), timeout=60)
-        if secure:
-            self.s = ssl.create_default_context().wrap_socket(self.s, server_hostname=u.hostname)
-        # An add-on talks to http://supervisor/core: its websocket lives under /core/websocket.
-        base = u.path.rstrip("/")
-        path = base + "/websocket" if base.endswith("/core") else base + "/api/websocket"
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-        hdr = b""
-        while b"\r\n\r\n" not in hdr:
-            ch = self.s.recv(1)
-            if not ch:
-                raise ConnectionError("websocket closed during handshake")
-            hdr += ch
-        self.buf, self.id = b"", 0
-        self.recv()
-        self.send({"type": "auth", "access_token": TOKEN})
-        r = self.recv()
-        if r.get("type") != "auth_ok":
-            raise SystemExit(f"Home Assistant refused the token: {r}")
-
-    def send(self, obj):
-        p = json.dumps(obj).encode()
-        n = len(p)
-        h = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536
-                             else bytes([0x80 | 127]) + struct.pack(">Q", n))
-        m = os.urandom(4)
-        self.s.sendall(h + m + bytes(b ^ m[i % 4] for i, b in enumerate(p)))
-
-    def _read(self, n):
-        while len(self.buf) < n:
-            chunk = self.s.recv(65536)
-            if not chunk:
-                raise ConnectionError("websocket closed")
-            self.buf += chunk
-        d, self.buf = self.buf[:n], self.buf[n:]
-        return d
-
-    def recv(self):
-        data = b""
-        while True:
-            b0, b1 = self._read(2)
-            n = b1 & 0x7F
-            if n == 126: n = struct.unpack(">H", self._read(2))[0]
-            elif n == 127: n = struct.unpack(">Q", self._read(8))[0]
-            data += self._read(n)
-            if b0 & 0x80:
-                return json.loads(data)
-
-    def call(self, msg):
-        self.id += 1
-        self.send(dict(msg, id=self.id))
-        while True:
-            r = self.recv()
-            if r.get("id") == self.id:
-                if not r.get("success", True):
-                    raise RuntimeError(r.get("error"))
-                return r.get("result")
 
 
 def update_job(ws, job_id, **fields):
@@ -207,17 +144,16 @@ def process(ws, job):
 def main(once=False):
     while True:
         try:
-            ws = WS()
-            cfg = ws.call({"type": "lovelace/config", "url_path": JOBS})
-            cfg = reclaim(ws, cfg)
-            cfg = heartbeat(ws, cfg)
-            for job in [j for j in cfg.get("jobs", []) if j.get("status") == "queued"]:
-                try:
-                    process(ws, job)
-                except Exception as e:
-                    traceback.print_exc()
-                    update_job(ws, job["id"], status="error", error=str(e)[:300])
-            ws.s.close()
+            with HAWebSocket(URL, TOKEN, timeout=60) as ws:
+                cfg = ws.call({"type": "lovelace/config", "url_path": JOBS})
+                cfg = reclaim(ws, cfg)
+                cfg = heartbeat(ws, cfg)
+                for job in [j for j in cfg.get("jobs", []) if j.get("status") == "queued"]:
+                    try:
+                        process(ws, job)
+                    except Exception as e:
+                        traceback.print_exc()
+                        update_job(ws, job["id"], status="error", error=str(e)[:300])
         except Exception as e:
             print("poll failed:", e, flush=True)
         if once:

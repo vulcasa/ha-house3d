@@ -444,6 +444,24 @@ def run_normalize(plan_path):
     return json.loads(res.stdout)
 
 
+def _tag_floor(msg, level):
+    """Puts the floor id after the rule tag: '[1] floor L2: furniture #3 ...'."""
+    m = re.match(r'^(\[[^\]]+\])\s*(.*)$', msg, re.S)
+    return f'{m.group(1)} floor {level}: {m.group(2)}' if m else f'floor {level}: {msg}'
+
+
+def _slice_level(raw, cfg, level, ground):
+    """The plan reduced to one floor: its rooms, openings, devices and furniture. Furniture keeps its
+    plan-wide number (`_n`) so a message still says 'furniture #7' as the editor counts it."""
+    sub = dict(cfg)
+    for key in ('rooms', 'roomParts', 'openings', 'lights', 'acs'):
+        sub[key] = [x for x in cfg[key] if (x.get('level') or ground) == level]
+    sub_raw = dict(raw)
+    sub_raw['furniture'] = [dict(f, _n=i) for i, f in enumerate(raw.get('furniture', []))
+                            if (f.get('level') or ground) == level]
+    return sub_raw, sub
+
+
 def check(plan_path):
     raw = json.loads(pathlib.Path(plan_path).read_text(encoding='utf-8'))
     bad = []
@@ -456,13 +474,24 @@ def check(plan_path):
     if '__error' in cfg:
         say(f"[4] normalize() throws: {cfg['__error']}")
         return bad, raw, None
+    levels = [l['id'] for l in cfg['levels']]
+    if len(levels) <= 1:
+        _check_floor(raw, cfg, say, True)
+    else:
+        # Several floors: each one is checked on its own (walls, overlaps, doors, connectivity);
+        # only the ground floor needs a door to the outside.
+        for n, lv in enumerate(levels):
+            sub_raw, sub_cfg = _slice_level(raw, cfg, lv, levels[0])
+            _check_floor(sub_raw, sub_cfg, lambda m, lv=lv: say(_tag_floor(m, lv)), n == 0)
+    _check_references(cfg, say)
+    return bad, raw, cfg
+
+
+def _check_floor(raw, cfg, say, need_outside):
     B = Building(cfg)
-    levels = {l['id'] for l in cfg['levels']}
-    if len(levels) > 1:
-        say('[-] several floors: this checker handles one floor only')
 
     def label(f, i):
-        return f"furniture #{i + 1} {f['type']} @{f['pos']}"
+        return f"furniture #{f.get('_n', i) + 1} {f['type']} @{f['pos']}"
 
     # ----- furniture: room, walls (rule 1) -----
     items = []   # (label, kind, poly, room, record)
@@ -788,7 +817,7 @@ def check(plan_path):
         groups.setdefault(root(r), []).append(r)
     if len(groups) > 1:
         say(f'[4] rooms not connected: {sorted(groups.values())}')
-    if not outside_door:
+    if need_outside and not outside_door:
         say('[4] no door to the outside')
 
     # windows: nothing tall in front of them
@@ -836,7 +865,9 @@ def check(plan_path):
         if w['kind'] != 'exterior' and a['y'] > cfg['interiorWallHeight']:
             say(f'[1] {lab}: at y {a["y"]} on an interior wall, which is drawn only {cfg["interiorWallHeight"]} m tall')
 
-    # ----- references and links -----
+
+def _check_references(cfg, say):
+    lights = cfg['lights']
     ids = {l['id'] for l in lights}
     acids = {a['id'] for a in cfg['acs']}
     for s in cfg['scenes']:
@@ -854,7 +885,6 @@ def check(plan_path):
         for key in ('presence', 'moving', 'distance', 'inBed', 'follow', 'remote', 'volumeScript'):
             if key in d and not ent.match(str(d[key])):
                 say(f"[4] {d['id']}: {key} is not an entity id: {d[key]}")
-    return bad, raw, cfg
 
 
 def _point_in(poly, p):

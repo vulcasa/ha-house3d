@@ -10,7 +10,7 @@ const out = resolve(__dirname, 'dist-demo');
 export default defineConfig({
   base: './', // works at https://<user>.github.io/ha-house3d/ and anywhere else
   build: {
-    target: 'safari17',
+    target: ['safari17', 'chrome103'],
     outDir: out,
     emptyOutDir: true,
     chunkSizeWarningLimit: 1500,

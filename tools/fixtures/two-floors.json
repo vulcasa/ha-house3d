@@ -1,0 +1,101 @@
+{
+  "name": "Two floors (checker fixture)",
+  "version": 1,
+  "wallHeight": 2.6,
+  "levels": [
+    {
+      "id": "g",
+      "name": "Ground"
+    },
+    {
+      "id": "u",
+      "name": "Upstairs"
+    }
+  ],
+  "rooms": [
+    {
+      "id": "living",
+      "name": "Living room",
+      "rect": [
+        0,
+        0,
+        4,
+        3
+      ],
+      "floor": "oak",
+      "level": "g"
+    },
+    {
+      "id": "bedroom",
+      "name": "Bedroom",
+      "rect": [
+        0,
+        0,
+        4,
+        3
+      ],
+      "floor": "oak",
+      "level": "u"
+    }
+  ],
+  "openings": [
+    {
+      "type": "door",
+      "from": [
+        3.0,
+        3
+      ],
+      "to": [
+        3.8,
+        3
+      ],
+      "level": "g"
+    },
+    {
+      "type": "window",
+      "from": [
+        1.0,
+        0
+      ],
+      "to": [
+        2.0,
+        0
+      ],
+      "sill": 0.9,
+      "head": 2.1,
+      "level": "g"
+    }
+  ],
+  "furniture": [
+    {
+      "type": "sofa",
+      "pos": [
+        1.3,
+        2.2
+      ],
+      "rot": 180,
+      "level": "g"
+    },
+    {
+      "type": "coffeeTable",
+      "pos": [
+        1.3,
+        1.3
+      ],
+      "rot": 0,
+      "level": "g"
+    },
+    {
+      "type": "bed",
+      "pos": [
+        2.0,
+        1.3
+      ],
+      "rot": 0,
+      "level": "u"
+    }
+  ],
+  "lights": [],
+  "acs": [],
+  "scenes": []
+}

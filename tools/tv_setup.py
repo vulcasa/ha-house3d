@@ -51,15 +51,19 @@ The TV script contract (topcolor.sh and its successors): `sh <script> once` prin
 reads HA_HOST, HA_PORT and HOOK from the environment, writes its pid to /data/local/tmp/topcolor.pid,
 re-reads INTERVAL=/BAND= lines from /data/local/tmp/topcolor.conf and POSTs {r,g,b,dark} to the webhook.
 """
-import argparse, base64, datetime, json, os, pathlib, re, secrets, shutil, socket, ssl, struct, subprocess, sys
+import argparse, datetime, json, os, pathlib, re, secrets, shutil, subprocess, sys
 import tempfile, time, urllib.error, urllib.parse, urllib.request
+
+HERE = pathlib.Path(globals().get("__file__") or "tv_setup.py").resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from ha_client import HAWebSocket
 
 try:
     sys.stdout.reconfigure(errors="replace")
 except Exception:
     pass
 
-HERE = pathlib.Path(globals().get("__file__") or "tv_setup.py").resolve().parent
 DEFAULT_SCRIPT = HERE / "onn" / "topcolor_v2.sh"
 TV_DIR = "/data/local/tmp"
 PID = TV_DIR + "/topcolor.pid"
@@ -101,85 +105,7 @@ def settings_path(slug, state_dir=None):
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Home Assistant: REST config APIs + a minimal websocket client
-class WS:
-    def __init__(self, url, token):
-        u = urllib.parse.urlparse(url)
-        port = u.port or (443 if u.scheme == "https" else 80)
-        path = u.path.rstrip("/")
-        # through the Supervisor's proxy (http://supervisor/core) the socket is /core/websocket
-        path = path + "/websocket" if path.endswith("/core") else path + "/api/websocket"
-        s = socket.create_connection((u.hostname, port), timeout=60)
-        if u.scheme == "https":
-            s = ssl.create_default_context().wrap_socket(s, server_hostname=u.hostname)
-        self.s = s
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.s.sendall((f"GET {path} HTTP/1.1\r\nHost: {u.hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-        hdr = b""
-        while b"\r\n\r\n" not in hdr:
-            c = self.s.recv(1)
-            if not c:
-                raise SystemExit(f"Home Assistant closed the websocket at {path}")
-            hdr += c
-        first = hdr.split(b"\r\n")[0].decode(errors="replace")
-        if " 101 " not in first:
-            raise SystemExit(f"No websocket at {url} {path} ({first})")
-        self.buf, self.id = b"", 0
-        self.recv()  # auth_required
-        self.send({"type": "auth", "access_token": token})
-        r = self.recv()
-        if r.get("type") != "auth_ok":
-            raise SystemExit(f"Home Assistant refused the token: {r.get('message') or r}")
-
-    def send(self, obj):
-        p = json.dumps(obj).encode()
-        n = len(p)
-        h = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536
-                             else bytes([0x80 | 127]) + struct.pack(">Q", n))
-        m = os.urandom(4)
-        self.s.sendall(h + m + bytes(b ^ m[i % 4] for i, b in enumerate(p)))
-
-    def _read(self, n):
-        while len(self.buf) < n:
-            chunk = self.s.recv(65536)
-            if not chunk:
-                raise ConnectionError("websocket closed")
-            self.buf += chunk
-        d, self.buf = self.buf[:n], self.buf[n:]
-        return d
-
-    def recv(self):
-        data = b""
-        while True:
-            b0, b1 = self._read(2)
-            n = b1 & 0x7F
-            if n == 126:
-                n = struct.unpack(">H", self._read(2))[0]
-            elif n == 127:
-                n = struct.unpack(">Q", self._read(8))[0]
-            data += self._read(n)
-            if b0 & 0x80:
-                if b0 & 0x0F == 0x8:
-                    raise ConnectionError("websocket closed")
-                if b0 & 0x0F in (0x9, 0xA):  # ping / pong
-                    data = b""
-                    continue
-                return json.loads(data)
-
-    def call(self, msg):
-        """The result, or RuntimeError with HA's error."""
-        self.id += 1
-        self.send(dict(msg, id=self.id))
-        while True:
-            r = self.recv()
-            if r.get("id") == self.id and r.get("type") == "result":
-                if not r.get("success"):
-                    e = r.get("error") or {}
-                    raise RuntimeError(f"{msg.get('type')}: {e.get('code')}: {e.get('message')}")
-                return r.get("result")
-
-
+# Home Assistant: REST config APIs + shared websocket client (tools/ha_client.py)
 class HA:
     def __init__(self, url, token):
         self.url, self.token = url.rstrip("/"), token
@@ -189,7 +115,7 @@ class HA:
     @property
     def ws(self):
         if self._ws is None:
-            self._ws = WS(self.url, self.token)
+            self._ws = HAWebSocket(self.url, self.token, timeout=60)
         return self._ws
 
     def rest(self, method, path, body=None):
