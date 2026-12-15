@@ -129,7 +129,7 @@ the panel and editor.
 | M4.4 | Photo pipeline as an add-on (Dockerfile + `config.yaml`, host network, GPU notes) or a documented compose file | ◻ | "pip install torch, edit env vars, run a worker by hand" | 3 d |
 | M4.5 | Releases: tags, `CHANGELOG.md`, upgrade notes, screenshots; make "did the update work?" answerable | ✅ | version is a build hash | 0.5 d |
 | M4.6 | Kiosk hardening: prefer HA's kiosk-mode integration when present; keep the shadow-DOM injection as fallback and stop when the DOM shape changes (already returns false) | ◻ | [`kiosk.js`](../web/src/kiosk.js) depends on `home-assistant-main`/`hui-root` internals | 0.5 d |
-| M4.7 | Tooling hygiene: pin `vggt @ git+…@<sha>`, `transformers`, model `revision`s; one stdlib `tools/ha_client.py` shared by setup/worker/tv (worker today has no `https`); `ruff` over `tools/` | ◻ | three hand-rolled WS clients with capability drift; unpinned ML deps | 1 d |
+| M4.7 | Tooling hygiene: pin `vggt @ git+…@<sha>`, `transformers`, model `revision`s; one stdlib `tools/ha_client.py` shared by setup/worker/tv (worker today has no `https`); `ruff` over `tools/` | ▶ partial | [`tools/ha_client.py`](../tools/ha_client.py), `ruff`, `unittest`, version bounds and `--model-revision` flags landed in Phase 2; exact `vggt @ git+…@<sha>` commit pin remains (tracked in Phase 4) | 1 d |
 
 ---
 
@@ -160,13 +160,41 @@ work goes back into M1/M2 as a priority fix and the checklist runs again.
 
 ---
 
+## Next Roadmap — Phase 4 (Not Done / Do Later)
+
+Carry-over items not completed in Phases 1–3, plus lower-priority backlog items deferred for later.
+
+### Phase 4 — Next Up (Not Done)
+
+| ID | Ref | Item | Status | Notes / Acceptance | Effort |
+|---|---|---|---|---|---|
+| P4.1 | M6.2 | **Sandbox rollout & rollback rehearsal + `v0.3.0` HACS release**: rehearse `setup_dashboard.py --dry-run`, backup, deploy and one-command rollback on the M0.6 sandbox (`docs/PRODUCTION-TEST.zh-CN.md`), then run read-only verification on production and tag `v0.3.0` | ◻ not done | Zero destructive ops on production; rollback verified end-to-end on sandbox before tagging | 0.5–1 d |
+| P4.2 | M0.5 + Editor | **Browser E2E harness & remaining `editor.js` split**: commit a local embedded/editor dev harness with headless browser smoke tests, then extract `cabinet-ui.js`, `underlay.js`, and inspector/gesture modules out of [`editor.js`](../web/src/editor/editor.js) (4,093 LOC) | ◻ not done | Deferred from Phase 3 to avoid regressions without UI tests; every split covered by headless UI checks | 2–3 d |
+| P4.3 | M1.9 + M4.7 | **Scan job reliability & ML pin**: add lease + heartbeat reclaim for stale `processing` scan jobs, remove `house3d-scans` read-modify-write race between browser and worker, and pin exact `vggt @ git+…@<sha>` in [`tools/pipeline/requirements.txt`](../tools/pipeline/requirements.txt) | ▶ partial / not done | Stale job auto-reclaimed; concurrent browser/worker updates cannot overwrite each other | 1 d |
+| P4.4 | M2.8 | **Real-device performance baseline**: run `world.bench(4)` on the wall tablet and record FPS + draw calls for `v0.3.0` in [`PERF.zh-CN.md`](PERF.zh-CN.md) | ◻ not done | Reproducible baseline per release on real hardware | 0.5 d |
+
+### Do Later / Deferred Backlog
+
+| Ref | Item | Status | Reason / Trigger | Effort |
+|---|---|---|---|---|
+| M4.6 | **Kiosk hardening**: prefer HA's `kiosk-mode` integration when installed; keep shadow-DOM injection as fallback | ◻ do later | Trigger when HA frontend DOM changes break current shadow-DOM hiding | 0.5 d |
+| M4.4 | **Photo pipeline packaging**: package `tools/pipeline/` as an HA add-on or documented GPU Docker Compose setup | ◻ do later | Remote worker script works for now; package once pipeline stabilizes | 3 d |
+| M0.3 | **GitHub Issue / PR templates & labels** (`data-loss`, `perf`, `ha-compat`, `i18n`) | ◻ do later | Useful once external contributors or wider issue tracking begins | 0.5 d |
+| M3.4 / M3.7 | **UI/A11y remaining polish**: live language switch without reload bar; modal focus trap; WebGL camera `prefers-reduced-motion` | ▶ partial / do later | Current reload bar and dialog semantics cover daily use | 1 d |
+| Cabinet v2 | **Custom cabinet phase 2** (Decision 52): interactive door/drawer animation and reusable cabinet presets | ◻ do later | MVP shipped in v0.2.4; animation/presets are visual polish | 1–2 d |
+| M5.4 | **Polygon rooms / angled walls** | ◻ deferred | High impact across geometry, walls, openings and hit-testing; only if real plans require it | 5 d |
+| Storage | **Dedicated HA custom integration `Store`** for plan persistence | ◻ deferred | Long-term safeguard if Lovelace storage ever rejects unknown keys; JSON export + `house3d_plan_prev` mitigate today | 2–3 d |
+| M3.8 | **Light-theme chrome following HA `darkMode`** | ◻ skipped | Intentionally skipped (Decision 27); 3D stage is authored-dark | — |
+
+---
+
 ## Cross-cutting risks
 
 | Risk | Mitigation | Status |
 |---|---|---|
 | The plan lives in an undocumented Lovelace config blob; a future HA may validate or strip unknown keys | keep `house3d_plan_prev`, add JSON export/import, document the path (HA backups include `.storage`); long term a tiny integration with `Store` | ◻ |
 | Fork diverges on panel entry / i18n and can no longer merge upstream | land the 🔀 items first, keep big work on `local/*` branches, rebase monthly, keep `main` = upstream | ✅ branch `feat/panel-zh` |
-| `three` shader patches (the 42→58 fps win) break on upgrade; currently caret range | exact pin + headless shader-compile smoke asserting `fastShaderState` | ◻ 🔀 |
+| `three` shader patches (the 42→58 fps win) break on upgrade; currently caret range | exact pin + shader-anchor test asserting `fastShaderState` | ✅ 🔀 (`three` pinned to `0.186.1` + `web/tests/shaderpatch.test.js` in CI) |
 | Panel CSS or `html` classes leak into Home Assistant | scoped CSS; `html`/`body` rules only on the standalone page; verified in the HA sandbox in M6.1 | ✅ (check in M6.1) |
 | Translation shows English mid-sentence | `t()` templates for dynamic text; missing-key report; zh screenshots in docs | ✅ partial |
 | Photo pipeline needs an NVIDIA GPU most HA boxes lack | remote-worker mode as the default; add-on only for GPU hosts | ◻ |
