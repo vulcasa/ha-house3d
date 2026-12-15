@@ -1,18 +1,23 @@
 """Unit tests for House 3D Python tooling (stdlib unittest only)."""
+import copy
 import json
 import pathlib
 import socket
 import struct
 import sys
+import tempfile
 import threading
+import time
 import unittest
 
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent
 REPO_DIR = TOOLS_DIR.parent
-if str(TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(TOOLS_DIR))
+for _p in (TOOLS_DIR, TOOLS_DIR / "pipeline"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
 
 import check_plan  # noqa: E402
+import worker  # noqa: E402
 from ha_client import HAWebSocket, HAWebSocketError, ws_path  # noqa: E402
 
 
@@ -130,6 +135,124 @@ class TestCheckPlan(unittest.TestCase):
         self.assertAlmostEqual(hw * 2, 0.3)
         self.assertAlmostEqual(z1 - z0, 0.55)
         self.assertEqual(check_plan.device_size({"type": "curtain", "length": 0.9}), (0.9, 0.12))
+
+    def test_two_floors_fixture_clean_and_tagged(self):
+        fixture = TOOLS_DIR / "fixtures" / "two-floors.json"
+        bad, raw, _cfg = check_plan.check(fixture)
+        self.assertEqual(bad, [], f"two-floors fixture had violations: {bad}")
+        plan = copy.deepcopy(raw)
+        plan["openings"] = [o for o in plan["openings"] if o.get("type") != "door"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "nodoor.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            bad2, _r, _c = check_plan.check(path)
+        self.assertEqual(
+            [m for m in bad2 if "no door to the outside" in m],
+            ["[4] floor g: no door to the outside"],
+        )
+
+
+class _FakeScansWS:
+    def __init__(self, cfg, clobber_on_save=None):
+        self.cfg = copy.deepcopy(cfg)
+        self.saves = 0
+        self.clobber_on_save = clobber_on_save
+
+    def call(self, msg):
+        t = msg.get("type")
+        if t == "lovelace/config":
+            return copy.deepcopy(self.cfg)
+        if t == "lovelace/config/save":
+            self.saves += 1
+            if self.clobber_on_save and self.clobber_on_save(self, msg["config"]):
+                return None
+            self.cfg = copy.deepcopy(msg["config"])
+            return None
+        raise AssertionError(f"unexpected call: {msg}")
+
+
+class TestScanWorker(unittest.TestCase):
+    def test_claim_renew_and_finish_job(self):
+        now = 1_765_000_000.0
+        ws = _FakeScansWS({
+            "views": [],
+            "rev": 1,
+            "jobs": [{"id": "j1", "room": "living", "files": ["a.jpg"], "status": "queued", "rev": 1}],
+        })
+        lease = worker.claim_job(ws, "j1", now=now)
+        self.assertIsNotNone(lease)
+        self.assertEqual(ws.cfg["jobs"][0]["status"], "processing")
+        self.assertEqual(ws.cfg["jobs"][0]["leaseId"], lease)
+        first_until = ws.cfg["jobs"][0]["leaseUntil"]
+
+        # A second worker cannot claim an already-processing job.
+        self.assertIsNone(worker.claim_job(ws, "j1", now=now + 10))
+
+        # Heartbeat extends the active lease and updates worker.at.
+        worker.heartbeat(ws, active_job_id="j1", lease_id=lease, now=now + 120)
+        self.assertNotEqual(ws.cfg["jobs"][0]["leaseUntil"], first_until)
+        self.assertEqual(ws.cfg["worker"]["id"], worker.WORKER)
+
+        # Stale worker with wrong leaseId cannot clobber the job.
+        worker.update_job(ws, "j1", lease_id="wrong-lease", status="error", error="stale")
+        self.assertEqual(ws.cfg["jobs"][0]["status"], "processing")
+
+        # Winning worker finishes and clears lease fields.
+        worker.update_job(ws, "j1", lease_id=lease, status="done", leaseId=None, leaseUntil=None)
+        self.assertEqual(ws.cfg["jobs"][0]["status"], "done")
+        self.assertNotIn("leaseId", ws.cfg["jobs"][0])
+        self.assertNotIn("leaseUntil", ws.cfg["jobs"][0])
+
+    def test_reclaim_expired_lease_keeps_active_lease(self):
+        now = 1_765_000_000.0
+        ws = _FakeScansWS({
+            "views": [],
+            "jobs": [
+                {
+                    "id": "expired",
+                    "status": "processing",
+                    "worker": "dead-pc",
+                    "leaseId": "dead-1",
+                    "started": worker.format_time(now - 600),
+                    "leaseUntil": worker.format_time(now - 10),
+                },
+                {
+                    "id": "active",
+                    "status": "processing",
+                    "worker": "live-pc",
+                    "leaseId": "live-1",
+                    "started": worker.format_time(now - 600),
+                    "leaseUntil": worker.format_time(now + 240),
+                },
+            ],
+        })
+        worker.reclaim(ws, now=now)
+        by_id = {j["id"]: j for j in ws.cfg["jobs"]}
+        self.assertEqual(by_id["expired"]["status"], "queued")
+        self.assertNotIn("leaseId", by_id["expired"])
+        self.assertNotIn("leaseUntil", by_id["expired"])
+        self.assertEqual(by_id["active"]["status"], "processing")
+        self.assertEqual(by_id["active"]["leaseId"], "live-1")
+
+    def test_update_job_retries_when_browser_clobbers_first_save(self):
+        def clobber(fake, _incoming):
+            if fake.saves == 1:
+                # Browser concurrently queued a new job and overwrote our save.
+                fake.cfg["rev"] = fake.cfg.get("rev", 0) + 1
+                fake.cfg["jobs"].append({"id": "j2", "status": "queued", "rev": 1})
+                return True
+            return False
+
+        ws = _FakeScansWS({
+            "views": [],
+            "rev": 5,
+            "jobs": [{"id": "j1", "status": "processing", "leaseId": "w-1", "rev": 2}],
+        }, clobber_on_save=clobber)
+        worker.update_job(ws, "j1", lease_id="w-1", status="done", leaseId=None, leaseUntil=None)
+        self.assertEqual(ws.saves, 2)
+        by_id = {j["id"]: j for j in ws.cfg["jobs"]}
+        self.assertEqual(by_id["j1"]["status"], "done")
+        self.assertEqual(by_id["j2"]["status"], "queued")
 
 
 if __name__ == "__main__":

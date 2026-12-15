@@ -7,9 +7,9 @@ import { h } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { currentLang, t, tr } from '../i18n.js';
 import { loadRawConfig } from '../config.js';
-import { getHass, ensureDashboard } from '../ha.js';
+import { getHass } from '../ha.js';
+import { readJobs, writeJobs, retryJobInList } from './jobs.js';
 
-const JOBS = 'house3d-scans';            // hidden storage dashboard holding the job list
 const MEDIA_DIR = 'house3d/scans';       // under HA's local media (/media)
 const MAX_SIDE = 2400;                   // photos are shrunk to this before upload
 const WORKER_STALE_MS = 3 * 60 * 1000;   // the worker writes a heartbeat at least once a minute
@@ -44,24 +44,6 @@ const TIPS = [
   'One close photo of every lamp, switch, outlet and device.',
   '15–25 photos is plenty.',
 ];
-
-async function readJobs(hass) {
-  try {
-    const cfg = await hass.callWS({ type: 'lovelace/config', url_path: JOBS });
-    // `worker` is the worker's heartbeat (tools/pipeline/worker.py): { id, at } or absent.
-    return { cfg, jobs: Array.isArray(cfg.jobs) ? cfg.jobs : [], worker: cfg.worker || null };
-  } catch {
-    return { cfg: { views: [] }, jobs: [], worker: null };
-  }
-}
-
-async function writeJobs(hass, update) {
-  await ensureDashboard('house3d-scans');
-  const { cfg, jobs } = await readJobs(hass);   // read-modify-write: the worker writes here too
-  const next = update(jobs);
-  await hass.callWS({ type: 'lovelace/config/save', url_path: JOBS, config: { ...cfg, views: [], jobs: next } });
-  return next;
-}
 
 // A photo as a JPEG no bigger than MAX_SIDE (keeps uploads quick). HEIC that the browser cannot
 // decode is sent as it is; the worker converts it.
@@ -161,9 +143,9 @@ export async function bootScan(root, options = {}) {
       }
       if (disposed) return;
       status.textContent = t('Queuing the scan…');
-      await writeJobs(hass, (jobs) => [...jobs.slice(-19), {
-        id, room: roomSel.value, files, status: 'queued', created: new Date().toISOString(), by: hass.user?.name || null,
-      }]);
+      await writeJobs(hass, (jobs) => [...jobs.filter((j) => j.id !== id).slice(-19), {
+        id, room: roomSel.value, files, status: 'queued', rev: 1, created: new Date().toISOString(), by: hass.user?.name || null,
+      }], { verify: (jobs) => jobs.some((j) => j.id === id) });
       for (const p of photos) URL.revokeObjectURL(p.url);
       photos.length = 0;
       status.textContent = t('Queued. The PC worker picks it up and builds a proposal; it appears below.');
@@ -195,11 +177,12 @@ export async function bootScan(root, options = {}) {
     jobNote.textContent = '';
     paintJobs();
     try {
-      const next = await writeJobs(hass, (jobs) => jobs.map((j) => {
-        if (j.id !== job.id) return j;
-        const { error, started, worker, finished, ...rest } = j;   // a queued job has none of these
-        return { ...rest, status: 'queued', retries: (Number(rest.retries) || 0) + 1 };
-      }));
+      const next = await writeJobs(hass, (jobs) => retryJobInList(jobs, job.id), {
+        verify: (jobs) => {
+          const cur = jobs.find((j) => j.id === job.id);
+          return !cur || cur.status !== 'error';
+        },
+      });
       if (disposed) return;
       // The write returns the whole list: show it without a second round trip.
       jobState = { jobs: [...next].reverse().slice(0, 6), worker: jobState.worker };

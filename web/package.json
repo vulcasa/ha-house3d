@@ -5,11 +5,14 @@
   "scripts": {
     "dev": "vite",
     "dev:demo": "vite --open /demo.html",
+    "dev:harness": "vite --open /harness.html",
     "build": "vite build",
     "build:demo": "vite build --config vite.demo.config.js",
     "build:hacs": "vite build --config vite.hacs.config.js",
     "preview:demo": "vite preview --outDir dist-demo",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e-smoke.mjs",
+    "bench": "node tests/bench.mjs"
   },
   "dependencies": {
     "lucide": "^0.544.0",

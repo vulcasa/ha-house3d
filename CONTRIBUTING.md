@@ -7,6 +7,7 @@ cd web
 npm ci
 npm run dev          # the app at http://localhost:5199/ (PORT=... to change it)
 npm run dev:demo     # the same with the simulated Home Assistant (demo.html)
+npm run dev:harness  # embedded <house3d-card> shadow-root harness (harness.html?delay=150&lang=zh)
 ```
 
 Python 3.8+ (stdlib only) for `tools/`; Node 20+ for `web/` and for `tools/check_plan.py`, which
@@ -16,6 +17,8 @@ runs the app's `normalize()` through `node`.
 
 ```sh
 cd web && npm test                                   # node:test unit tests
+cd web && npm run test:e2e                           # headless Chrome E2E smoke (harness + editor + scan)
+cd web && npm run bench                              # WebGL high/low benchmark via harness.html
 cd web && npm run build && npm run build:demo && npm run build:hacs
 python3 -m unittest discover -s tools -p 'test_*.py' -v
 for p in web/public/plans/*.json; do python3 tools/check_plan.py "$p"; done

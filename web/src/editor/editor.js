@@ -3,14 +3,15 @@
 // real devices. On a phone the same pieces are laid out for a finger: the plan fills the
 // screen, the inspector is a sheet from the bottom, pinch zooms and drag pans.
 import editorCss from './editor.css?inline';
-import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, underlayOf, UNDERLAY_MAX_BYTES, clampFloorRaise, LAUNDRY_TYPES, LAUNDRY_HEIGHT } from '../config.js';
+import { normalize, loadRawConfig, LIGHT_KINDS, FLOOR_KINDS, isLinked, levelsOf, RESTING, surfaceUnder, hasFixedColour, ledState, warningText, clampFloorRaise, LAUNDRY_TYPES } from '../config.js';
 import { createWorld } from '../three/world.js';
 import { FURNITURE_TYPES, WALL_FURNITURE, footprint, depthLimits, KITCHEN_SPEC, COOKTOPS, SINKS } from '../three/furniture.js';
 import { BACKED_TYPES, snapBackToWall, snapToWallFace } from './snapping.js';
 import { placementIssues } from './placement.js';
 import { SVG, sv, GLYPH_TYPES, FACING_TYPES, BOX_TYPES, planGlyph, showerHeadMarks, showerGlassMarks, cabinetMarks, unionOutline } from './svg-marks.js';
-// house3d CABINET (docs/CABINET.zh-CN.md): one logical block, see the CABINET section below.
-import { CABINET_FAMILIES, CABINET_KINDS, CABINET_LIMITS, cabinetFamily, cabinetLayout, cabinetModules, cabinetDefaultItem } from '../three/cabinet.js';
+import { createUnderlay } from './underlay.js';
+import { createCabinetUI, newCabinetItem, joinCabinetRun } from './cabinet-ui.js';
+import { createInspectorSections } from './inspector-sections.js';
 import { h, clamp } from '../ui/dom.js';
 import { icon } from '../ui/icons.js';
 import { tr, t as tf } from '../i18n.js';
@@ -597,224 +598,26 @@ export async function bootEditor(root, options = {}) {
     touch();
   }
 
-  /* ---------- floor-plan image (underlay) ---------- */
-
-  // house3d: a photo of the real plan, drawn under the rooms to trace over. It lives in the plan
-  // itself (a JPEG data URL), so saving, exporting, importing, the draft and undo all carry it with
-  // no second file. Only one image per plan: it is the same footprint on every floor.
-  const planUnderlay = () => underlayOf(doc.underlay);
-  const underlayBytes = (src) => Math.max(0, Math.round(((src.length - src.indexOf(',') - 1) * 3) / 4));
-  const underlaySizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
-  // The largest side of the stored copy: a 12-megapixel photo becomes a couple of hundred
-  // kilobytes, which is what keeps the plan small enough to live in Home Assistant's config.
-  const UNDERLAY_PX = 1600;
-
-  function encodeUnderlay(img) {
-    const k = Math.min(1, UNDERLAY_PX / Math.max(img.naturalWidth, img.naturalHeight));
-    const w = Math.max(1, Math.round(img.naturalWidth * k));
-    const h = Math.max(1, Math.round(img.naturalHeight * k));
-    // Progressively smaller and softer, so an unusual (very detailed) photo still fits the plan.
-    for (const [scale, quality] of [[1, 0.85], [0.85, 0.8], [0.7, 0.75], [0.55, 0.7]]) {
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(w * scale));
-      canvas.height = Math.max(1, Math.round(h * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.fillStyle = '#fff'; // a transparent PNG flattens onto white, not black
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      const src = canvas.toDataURL('image/jpeg', quality);
-      if (underlayBytes(src) <= UNDERLAY_MAX_BYTES) return { src, aspect: img.naturalWidth / img.naturalHeight };
-    }
-    return null;
-  }
-
-  // Where a new image goes: over the rooms of the floor (or the whole home) if there are any,
-  // otherwise a 6 m wide picture in the middle of the plan. Aspect ratio is always kept.
-  function placeUnderlay(aspect) {
-    const b = outline(levelRooms()) || outline(doc.rooms) || { minX: 0, minZ: 0, maxX: 6, maxZ: 4 };
-    const bw = Math.max(0.5, b.maxX - b.minX);
-    const bd = Math.max(0.5, b.maxZ - b.minZ);
-    const h = Math.min(bd, bw / aspect);
-    const w = h * aspect;
-    return { x: fix(b.minX + (bw - w) / 2), z: fix(b.minZ + (bd - h) / 2), w: fix(w), h: fix(h) };
-  }
-
-  async function loadUnderlayFile(file) {
-    if (!file || !/^image\//.test(file.type || '')) {
-      toast('Choose an image file', true);
-      return false;
-    }
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('not an image'));
-        el.src = url;
-      });
-      const enc = encodeUnderlay(img);
-      if (!enc) {
-        toast(tf('The image is too large to store (over {size}); try a smaller one', { size: underlaySizeText(UNDERLAY_MAX_BYTES) }), true);
-        return false;
-      }
-      snapshot();
-      doc.underlay = { ...placeUnderlay(enc.aspect), src: enc.src, opacity: 0.55 };
-      view = null;
-      touch();
-      toast(tf('Image added ({size}) — set its scale with two points', { size: underlaySizeText(underlayBytes(enc.src)) }));
-      return true;
-    } catch {
-      toast('That file is not an image', true);
-      return false;
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
-  function importUnderlay() {
-    const u = planUnderlay();
-    if (u?.locked) { toast('Unlock the image first', true); return; }
-    const input = h('input', { type: 'file', accept: 'image/*' });
-    input.addEventListener('change', () => { if (input.files?.[0]) loadUnderlayFile(input.files[0]); });
-    input.click();
-  }
-
-  function removeUnderlay() {
-    snapshot();
-    delete doc.underlay;
-    endCalibrate();
-    touch();
-    toast('Floor-plan image removed');
-  }
-
-  function fitUnderlayToFloor() {
-    const u = planUnderlay();
-    if (!u) return;
-    if (u.locked) { toast('Unlock the image first', true); return; }
-    const b = outline(levelRooms()) || outline(doc.rooms);
-    if (!b) { toast('Draw a room (or copy one) first', true); return; }
-    const bw = b.maxX - b.minX;
-    const bd = b.maxZ - b.minZ;
-    const k = Math.min(bw / u.w, bd / u.h);
-    const w = fix(u.w * k);
-    const hh = fix(u.h * k);
-    snapshot();
-    doc.underlay = { ...doc.underlay, w, h: hh, x: fix(b.minX + (bw - w) / 2), z: fix(b.minZ + (bd - hh) / 2) };
-    touch();
-    toast(tf('Image fitted to {name}', { name: levelName(level) }));
-  }
-
-  /* Two-point scale: click two points on the image (a wall's two ends), type its real length, and
-     the image is scaled around the first point. Rooms already drawn keep their place; the second
-     point lands where it belongs. */
-  let calibrating = null; // { points: [[x, z], ...] }
-  let calBar = null;
-
-  function startCalibrate() {
-    const u = planUnderlay();
-    if (!u) return;
-    if (u.locked) { toast('Unlock the image first', true); return; }
-    if (u.hidden) { toast('Show the image first', true); return; }
-    calibrating = { points: [] };
-    if (!calBar) {
-      calBar = h('div.draft-bar.underlay-bar');
-      root.appendChild(calBar);
-    }
-    plan.classList.add('calibrating');
-    paintCalBar();
-    renderPlan();
-    toast('Click two points on the image (both ends of a wall)');
-  }
-
-  function endCalibrate() {
-    calibrating = null;
-    calBar?.remove();
-    calBar = null;
-    plan.classList.remove('calibrating');
-    renderPlan();
-  }
-
-  function calibratePoint(ev) {
-    const p = planPoint(ev);
-    if (calibrating.points.length >= 2) calibrating.points = [];
-    calibrating.points.push([p[0], p[1]]);
-    paintCalBar();
-    renderPlan();
-  }
-
-  function paintCalBar() {
-    if (!calBar || !calibrating) return;
-    const n = calibrating.points.length;
-    const nodes = [h('span.draft-text', n < 2
-      ? tf('Click two points on the image ({n}/2)', { n })
-      : tr('How far apart are those two points in real life?'))];
-    if (n >= 2) {
-      const input = h('input.dist-input', { type: 'number', min: 0.1, step: 0.05, placeholder: '3.60', 'aria-label': 'Real distance, m' });
-      const apply = () => applyCalibration(Number(input.value));
-      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); apply(); } });
-      nodes.push(input,
-        h('button.btn.primary', { onclick: apply }, 'Apply'),
-        h('button.btn', { onclick: () => { calibrating.points = []; paintCalBar(); renderPlan(); } }, 'Redo'));
-    }
-    nodes.push(h('button.btn', { onclick: endCalibrate }, 'Cancel'));
-    calBar.replaceChildren(...nodes);
-    if (n >= 2) calBar.querySelector('input')?.focus();
-  }
-
-  function applyCalibration(metres) {
-    const u = planUnderlay();
-    if (!u || !calibrating || calibrating.points.length < 2) return;
-    const [p0, p1] = calibrating.points;
-    const d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-    if (!(metres > 0) || d < 1e-3) { toast('Enter the real distance, in metres', true); return; }
-    const k = metres / d;
-    const w = fix(u.w * k);
-    const hh = fix(u.h * k);
-    snapshot();
-    doc.underlay = { ...doc.underlay, x: fix(p0[0] - (p0[0] - u.x) * k), z: fix(p0[1] - (p0[1] - u.z) * k), w, h: hh };
-    endCalibrate();
-    touch();
-    toast(tf('Image scaled to {w} × {h} m', { w, h: hh }));
-  }
-
-  function underlaySection() {
-    const u = planUnderlay();
-    if (!u) {
-      return section('Floor-plan image',
-        h('p.note', 'Import a photo or scan of your floor plan: it is drawn under the rooms so you can trace over it. It is stored inside the plan (JPEG, up to 1.5 MB).'),
-        h('button.btn.wide', { onclick: importUnderlay }, icon('image', 14, 2.2), 'Import image'));
-    }
-    const opacity = h('input', { type: 'range', min: 10, max: 100, step: 5, value: String(Math.round(u.opacity * 100)) });
-    opacity.addEventListener('input', () => {
-      snapshot('underlayOpacity');
-      doc.underlay.opacity = Number(opacity.value) / 100;
-      touch({ inspector: false });
-    });
-    return section('Floor-plan image',
-      h('div.underlay-head',
-        h('img.underlay-thumb', { src: u.src, alt: 'Floor-plan image' }),
-        h('div', h('b', tf('{w} × {h} m', { w: fix(u.w), h: fix(u.h) })),
-          h('span', tf('{size} stored in the plan', { size: underlaySizeText(underlayBytes(u.src)) })))),
-      h('label.field', h('span', 'Opacity, %'), opacity),
-      bind('Show the image', h('input', { type: 'checkbox' }), {
-        get: () => !u.hidden,
-        set: (on) => { if (on) delete doc.underlay.hidden; else doc.underlay.hidden = true; },
-        event: 'change',
-      }),
-      bind('Lock the image (no importing, fitting or calibrating)', h('input', { type: 'checkbox' }), {
-        get: () => u.locked,
-        set: (on) => { if (on) doc.underlay.locked = true; else delete doc.underlay.locked; },
-        event: 'change',
-      }),
-      h('div.fields',
-        h('button.btn', { disabled: u.locked, onclick: fitUnderlayToFloor }, icon('fit', 14, 2.2), 'Fit to floor'),
-        h('button.btn', { disabled: u.locked, onclick: startCalibrate }, icon('ruler', 14, 2.2), 'Two-point scale')),
-      h('div.fields',
-        h('button.btn', { disabled: u.locked, onclick: importUnderlay }, icon('image', 14, 2.2), 'Replace image'),
-        confirmButton(tf('Remove the image'), removeUnderlay)),
-      h('p.note', 'Two-point scale: click both ends of a wall you know, then type its real length. The image is scaled around the first point, so rooms you already drew stay put.'));
-  }
+  /* ---------- floor-plan image (underlay, see ./underlay.js) ---------- */
+  const underlay = createUnderlay({
+    getDoc: () => doc,
+    getLevel: () => level,
+    levelRooms,
+    levelName,
+    outline,
+    plan,
+    root,
+    planPoint: (ev) => planPoint(ev),
+    snapshot,
+    touch,
+    renderPlan: () => renderPlan(),
+    toast,
+    resetView: () => { view = null; },
+    section: (...a) => section(...a),
+    bind: (...a) => bind(...a),
+    confirmButton: (...a) => confirmButton(...a),
+  });
+  const { planUnderlay, loadUnderlayFile, endCalibrate, calibratePoint, underlaySection } = underlay;
 
   function renderLevels() {
     const list = levelList();
@@ -1208,7 +1011,7 @@ export async function bootEditor(root, options = {}) {
           : { type: type || 'sofa', pos: center, rot: 0 });
       if (WALL_FURNITURE.includes(piece.type) || piece.type === 'cabinet') {
         snapFurnitureToWall(piece, center);
-        if (piece.type === 'cabinet') joinCabinetRun(piece);
+        if (piece.type === 'cabinet') joinCabinetRun(piece, doc.furniture, level);
       }
       list.push(piece);
     } else if (kind === 'opening') {
@@ -1770,11 +1573,11 @@ export async function bootEditor(root, options = {}) {
     }
 
     // Two-point scale: the points picked so far, and the line between them.
-    if (calibrating?.points.length) {
-      const pts = calibrating.points;
+    const calPts = underlay.calibrationPoints();
+    if (calPts.length) {
       const ink = sv('g', { class: 'p-calibrate' });
-      if (pts.length === 2) ink.append(sv('line', { x1: pts[0][0], y1: pts[0][1], x2: pts[1][0], y2: pts[1][1] }));
-      for (const [x, z] of pts) {
+      if (calPts.length === 2) ink.append(sv('line', { x1: calPts[0][0], y1: calPts[0][1], x2: calPts[1][0], y2: calPts[1][1] }));
+      for (const [x, z] of calPts) {
         ink.append(sv('circle', { cx: x, cy: z, r: pixels(11), class: 'p-cal-hit' }),
           sv('circle', { cx: x, cy: z, r: pixels(5), class: 'p-cal-dot' }));
       }
@@ -2025,7 +1828,7 @@ export async function bootEditor(root, options = {}) {
   let pan = null; // dragging the plan itself around (Mac)
   const wideFingers = new Map(); // house3d: touches on the plan in the wide layout (a tablet)
   plan.addEventListener('pointerdown', (ev) => {
-    if (calibrating) { ev.preventDefault(); calibratePoint(ev); return; }
+    if (underlay.isCalibrating()) { ev.preventDefault(); calibratePoint(ev); return; }
     if (isPhone) return;
     if (ev.pointerType === 'touch') {
       if (ev.isPrimary) wideFingers.clear(); // a gesture the system took over never ended here
@@ -2312,7 +2115,7 @@ export async function bootEditor(root, options = {}) {
       const item = doc[KEYS[drag.kind]][drag.index];
       if (drag.kind === 'furniture' && !free && (WALL_FURNITURE.includes(item.type) || item.type === 'cabinet')) {
         snapFurnitureToWall(item, [px, pz]); // it slides along the nearest wall and faces the room
-        if (item.type === 'cabinet') joinCabinetRun(item); // and butts up against the run beside it
+        if (item.type === 'cabinet') joinCabinetRun(item, doc.furniture, level); // and butts up against the run beside it
       } else if (drag.kind === 'light' && item.type === 'curtain') {
         snapCurtain(item, [fix(drag.pos[0] + dx), fix(drag.pos[1] + dz)]);
       } else {
@@ -2398,49 +2201,6 @@ export async function bootEditor(root, options = {}) {
   const text = () => h('input', { type: 'text', spellcheck: 'false' });
   const choice = (options) => h('select', options.map((o) => (Array.isArray(o) ? h('option', { value: o[0] }, o[1]) : h('option', { value: o }, o))));
 
-  // house3d: a room's raised floor. It edits live while the value is valid, and clamps (with a
-  // warning) only when the field is committed, so typing "1.25" does not fight the cap on "1".
-  function raisedFloorField(item) {
-    const H = levelWallHeight(item.level ?? firstLevel());
-    const cap = Math.max(0, H - 0.05);
-    const input = h('input', { type: 'number', min: 0, max: fix(cap), step: 0.05, inputmode: 'decimal' });
-    input.value = item.floorRaise ?? '';
-    const save = (value) => {
-      snapshot(`floorRaise${sel.index}`);
-      if (value > 0) item.floorRaise = fix(value);
-      else delete item.floorRaise;
-    };
-    input.addEventListener('input', () => {
-      if (input.validity?.badInput) return; // "-" or "e" on the way to a number: wait for commit
-      const raw = input.value.trim();
-      if (raw === '') {
-        if (item.floorRaise != null) { save(0); touch({ inspector: false }); }
-        return;
-      }
-      const value = Number(raw);
-      if (!Number.isFinite(value) || value < 0 || value >= H) return;
-      save(value);
-      touch({ inspector: false });
-    });
-    input.addEventListener('change', () => {
-      if (input.validity?.badInput) {
-        input.value = item.floorRaise ?? '';
-        toast('Enter a number of metres', true);
-        return;
-      }
-      const raw = input.value.trim();
-      if (raw === '') return;
-      const value = Number(raw);
-      if (Number.isFinite(value) && value >= 0 && value < H) return;
-      const used = clampFloorRaise(value, H);
-      save(used);
-      input.value = used > 0 ? fix(used) : '';
-      toast(tf('Raised floor must be between 0 and {h} m; using {v} m', { h: fix(cap), v: fix(used) }), true);
-      touch();
-    });
-    return h('label.field', h('span', 'Raised floor, m'), input);
-  }
-
   const prop = (obj, key, fallback) => ({ get: () => obj[key] ?? fallback, set: (v) => { obj[key] = v; } });
   const at = (obj, key, i) => ({ get: () => obj[key][i], set: (v) => { obj[key][i] = v; } });
   const optional = (obj, key) => ({
@@ -2468,439 +2228,40 @@ export async function bootEditor(root, options = {}) {
   // Linking to a real device: links.deviceSection / links.sensorSection (connections.js).
   const linkHooks = { snapshot: () => snapshot(), changed: (note) => { touch(); if (note) toast(note); } };
 
-  // house3d: a washer / dryer can stand on the other one in the same room ("stackedOn"). Only its
-  // height comes from the base unit; X/Z stay where the plan puts them, so moving the lower unit
-  // does not move the upper one — line them up by moving both.
-  function stackSection(item) {
-    const others = doc.lights.filter((l) => l !== item && LAUNDRY_TYPES.includes(l.type) && l.room === item.room);
-    const chain = (l) => {
-      const out = new Set();
-      let cur = l;
-      while (cur?.stackedOn && !out.has(cur.id)) {
-        out.add(cur.id);
-        cur = doc.lights.find((x) => x.id === cur.stackedOn);
-      }
-      return out;
-    };
-    // A base must be free (one unit on top) and must not itself stand on this unit (a loop).
-    const options = others
-      .filter((l) => !doc.lights.some((u) => u !== item && u.stackedOn === l.id) && !chain(l).has(item.id))
-      .map((l) => [l.id, tf('{name} · {type}', { name: l.name || l.id, type: typeLabel(l.type) })]);
-    return section('Stacked laundry',
-      bind('Put it on top of', choice([['', '— on the floor —'], ...options]), {
-        get: () => item.stackedOn || '',
-        set: (v) => {
-          if (!v) { delete item.stackedOn; return; }
-          item.stackedOn = v;
-          delete item.y;
-          // Line it up on the lower unit once; from here on X/Z are independent, as documented.
-          const base = doc.lights.find((l) => l.id === v);
-          if (base && Array.isArray(base.pos)) item.pos = [...base.pos];
-        },
-        event: 'change',
-      }),
-      h('p.note', tf('The upper unit stands on the lower one, {up} m up, with a 2 cm stacking kit in the gap. Choosing it lines the upper unit up on top; after that X and Z stay independent, so move both to keep them lined up.', {
-        up: LAUNDRY_HEIGHT.toFixed(2),
-      })));
-  }
+  // Specialised inspector blocks (see ./inspector-sections.js and ./cabinet-ui.js).
+  const {
+    raisedFloorField, stackSection, vacuumSection, curtainSection,
+    presenceSection, followSection, remoteSection, confirmSection,
+  } = createInspectorSections({
+    getDoc: () => doc,
+    getSel: () => sel,
+    firstLevel,
+    levelWallHeight,
+    typeLabel,
+    snapshot,
+    touch,
+    toast,
+    section,
+    row,
+    bind,
+    number,
+    choice,
+    prop,
+    optNum,
+    parseNum,
+  });
 
-  // house3d: "ask before turning off" for any linked device; a TV / soundbar asks both ways by default.
-  // house3d: a robot vacuum's optional dock: absolute plan coordinates. Empty means "under the
-  // robot", which is what older plans get too.
-  function vacuumSection(item) {
-    const dockField = (i, label) => bind(label, number(0.1), {
-      get: () => (Array.isArray(item.dock) ? item.dock[i] : ''),
-      set: (v) => {
-        const d = Array.isArray(item.dock) ? [...item.dock] : [item.pos[0], item.pos[1]];
-        d[i] = v === '' || v == null ? item.pos[i] : v;
-        if (Math.abs(d[0] - item.pos[0]) < 1e-6 && Math.abs(d[1] - item.pos[1]) < 1e-6) delete item.dock;
-        else item.dock = d;
-      },
-      parse: optNum,
-    });
-    return section('Robot vacuum',
-      h('p.note', 'The dock is optional: leave both fields empty and it sits under the robot. It is where the robot parks when docked, in plan metres.'),
-      row(dockField(0, 'Dock X'), dockField(1, 'Dock Z')));
-  }
-
-  // house3d: motorised curtains. The mode decides how many panels there are and which way they
-  // gather; the rod length and the drop below it are in metres.
-  function curtainSection(item) {
-    return section('Motorised curtain',
-      bind('How it opens', choice([
-        ['center', 'Two panels, opening from the middle'],
-        ['left', 'One panel, opening from left to right'],
-        ['right', 'One panel, opening from right to left'],
-      ]), {
-        get: () => item.mode || 'center',
-        set: (v) => { item.mode = v; },
-        event: 'change',
-      }),
-      row(
-        bind('Rod length, m', number(0.1), { ...prop(item, 'length', 1.6), parse: parseNum }),
-        bind('Fabric drop, m', number(0.1), { ...prop(item, 'height', 1.7), parse: parseNum })),
-      h('p.note', 'It hangs on the nearest wall of its room and faces into it, like a wall plate. X/Z set where along the wall it sits; Height sets the rod, the drop hangs below it.'));
-  }
-
-  // house3d: a presence sensor's entities. Point it (Rotation / right-drag) the way it looks:
-  // the figure stands at the measured distance in that direction.
-  function presenceSection(item) {
-    const hass = getHass();
-    const ids = Object.keys(hass?.states || {}).sort();
-    const list = (id, pred) => h('datalist', { id }, ids.filter(pred).map((e) => h('option', { value: e })));
-    const field = (label, key, dl, placeholder) => bind(label, h('input', { type: 'text', spellcheck: 'false', list: dl, placeholder }), {
-      get: () => item[key] || '', set: (v) => { if (v.trim()) item[key] = v.trim(); else delete item[key]; }, event: 'change',
-    });
-    return section('Presence sensor',
-      list('dl-bin', (e) => e.startsWith('binary_sensor.')), list('dl-dist', (e) => e.startsWith('sensor.') && /distance/.test(e)),
-      field('Someone there (occupancy)', 'presence', 'dl-bin', 'binary_sensor.…_presence'),
-      field('Moving (optional)', 'moving', 'dl-bin', 'binary_sensor.…_moving_target'),
-      field('Distance (optional)', 'distance', 'dl-dist', 'sensor.…_detection_distance'),
-      field('In bed (optional)', 'inBed', 'dl-bin', 'binary_sensor.…_in_bed'),
-      h('p.note', 'A glowing figure shows who the sensor sees: at the measured distance in the direction it faces (turn it with Rotation or a right-drag), swaying while moving, and lying on the nearest bed when "in bed" is on.'));
-  }
-
-  // house3d: a switch (input_boolean) that makes this lamp's colour follow something (e.g. the TV picture)
-  function followSection(item) {
-    if (!(item.capabilities || []).includes('color')) return null;
-    const hass = getHass();
-    return section('Colour follows',
-      h('datalist', { id: 'dl-ib' }, Object.keys(hass?.states || {}).filter((e) => e.startsWith('input_boolean.')).sort().map((e) => h('option', { value: e }))),
-      bind('Switch (input_boolean)', h('input', { type: 'text', spellcheck: 'false', list: 'dl-ib', placeholder: 'input_boolean.tv_backlight_follows_screen' }), {
-        get: () => item.follow || '', set: (v) => { if (v.trim()) item.follow = v.trim(); else delete item.follow; }, event: 'change',
-      }),
-      h('p.note', 'Shows this switch in the lamp’s sheet. A Home Assistant automation does the following (e.g. the TV backlight taking the top colour of the TV picture).'));
-  }
-
-  // house3d: a TV's remote: the remote entity its keys go to, and a script for volume steps.
-  function remoteSection(item) {
-    if (!(['tv'].includes(item.type) || String(item.link?.id || '').startsWith('media_player.'))) return null;
-    const hass = getHass();
-    const list = (prefix) => h('datalist', { id: `dl-${prefix}` },
-      Object.keys(hass?.states || {}).filter((e) => e.startsWith(`${prefix}.`)).sort().map((e) => h('option', { value: e })));
-    const field = (label, key, prefix, placeholder) => {
-      const input = h('input', { type: 'text', spellcheck: 'false', list: `dl-${prefix}`, placeholder });
-      return bind(label, input, { get: () => item[key] || '', set: (v) => { if (v.trim()) item[key] = v.trim(); else delete item[key]; }, event: 'change' });
-    };
-    return section('TV remote',
-      list('remote'), list('script'),
-      field('Remote entity (keys: arrows, OK, Back, Home)', 'remote', 'remote', 'remote.living_room_tv'),
-      field('Volume script (called with steps: ±1)', 'volumeScript', 'script', 'script.soundbar_volume_step'),
-      h('p.note', 'Shows a remote in its sheet. Keys go through remote.send_command (Android TV Remote names: DPAD_UP, DPAD_CENTER, BACK, HOME…). Without a volume script, its own media-player volume is used.'));
-  }
-
-  function confirmSection(item) {
-    if (!isLinked(item)) return null;
-    const media = ['tv', 'soundbar'].includes(item.type) || String(item.link?.id || '').startsWith('media_player.');
-    const checkbox = () => h('input', { type: 'checkbox' });
-    return section('Safety',
-      media ? bind('Ask before turning on or off', checkbox(), {
-        get: () => item.confirm !== false, set: (on) => { if (on) delete item.confirm; else item.confirm = false; }, event: 'change',
-      }) : bind('Ask before turning off', checkbox(), {
-        get: () => item.confirmOff === true, set: (on) => { if (on) item.confirmOff = true; else delete item.confirmOff; }, event: 'change',
-      }),
-      bind('Critical: never switched by All on / All off, scenes or groups', checkbox(), {
-        get: () => item.critical === true, set: (on) => { if (on) item.critical = true; else delete item.critical; }, event: 'change',
-      }),
-      h('p.note', 'Asking: tapping it (tile, 3D or its sheet) shows a confirmation first; bulk actions never ask. Critical (a fridge, a server): bulk actions leave it alone, so it only ever changes when you switch it on purpose.'));
-  }
-
-  /* ---------- house3d CABINET (docs/CABINET.zh-CN.md) ---------- */
-  // One self-contained inspector block for the parametric cabinet: family, sizes, plinth, worktop,
-  // door/carcass colours, handle and the front module strip. It edits only the documented plan item
-  // and relies on the existing touch()/snapshot() path, so the live 3D preview and undo work with no
-  // second renderer. The rest of the furniture inspector is untouched apart from the one call above.
-  const CAB_PREF_KEY = 'house3d.cabinetFamily';
-  const CAB_FAMILY_KEYS = Object.keys(CABINET_FAMILIES);
-  const cabStrip = { display: 'flex', gap: '8px', overflowX: 'auto', padding: '2px 0 8px', scrollbarWidth: 'thin' };
-  const cabCard = { flex: '0 0 auto', width: '140px', padding: '7px', border: '1px solid rgba(255, 255, 255, 0.12)', borderRadius: '12px', background: 'rgba(255, 255, 255, 0.045)' };
-  const cabRow = { display: 'flex', alignItems: 'center', gap: '5px' };
-  const cabSelect = { flex: '1', minWidth: '0', height: '32px', padding: '0 4px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.14)', fontSize: '12.5px' };
-  const cabNum = { flex: '1', minWidth: '0', height: '32px', padding: '0 6px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.14)', fontSize: '12.5px' };
-  const cabUnit = { flex: 'none', fontSize: '10.5px', color: 'var(--faint)' };
-  const cabSwatch = { width: '100%', height: '32px', padding: '2px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.14)', background: 'transparent' };
-
-  function cabinetPreferredFamily() {
-    try {
-      const saved = localStorage.getItem(CAB_PREF_KEY);
-      return CABINET_FAMILIES[saved] ? saved : 'wardrobe';
-    } catch { return 'wardrobe'; }
-  }
-
-  // "Add a cabinet" uses the last family the user worked with (a UI preference, never stored in the
-  // plan); the item itself carries explicit defaults so the panel and the plan agree from frame one.
-  function newCabinetItem() {
-    return { type: 'cabinet', ...cabinetDefaultItem(cabinetPreferredFamily()) };
-  }
-
-  // The stored module strip as a plain, writable list (widths only where the plan has them).
-  function cabinetRawModules(item) {
-    return cabinetModules(item).map((m) => {
-      const out = { kind: m.kind };
-      if (m.w != null) out.w = Math.round(m.w * 1000) / 1000;
-      if (m.kind === 'drawer') out.n = m.n;
-      if (m.kind === 'open') out.shelves = m.shelves;
-      return out;
-    });
-  }
-
-  function setCabinetModules(item, list) {
-    item.modules = list.length ? list.slice(0, 12) : [{ kind: 'door' }];
-  }
-
-  // Depth grows towards the room, not into the wall: keep the back where it was, so a fitted
-  // cabinet does not float when its depth (or its family's default depth) changes.
-  function cabinetKeepBack(item, beforeDepth) {
-    if (!Array.isArray(item.pos)) return;
-    const delta = cabinetLayout(item).depth - beforeDepth;
-    if (Math.abs(delta) < 1e-9) return;
-    const r = ((item.rot || 0) * Math.PI) / 180;
-    item.pos[0] = fix(item.pos[0] + Math.sin(r) * delta / 2);
-    item.pos[1] = fix(item.pos[1] + Math.cos(r) * delta / 2);
-  }
-
-  // Butts a dragged cabinet up against the run beside it on the same wall (the report's "整排对齐":
-  // independent items, joined by snapping, not a group object). Only a side gap under 8 cm snaps.
-  function joinCabinetRun(item) {
-    if (!Array.isArray(item.pos)) return;
-    const v = ((item.rot || 0) % 360 + 360) % 360;
-    if (![0, 90, 180, 270].includes(v)) return;
-    const along = v === 0 || v === 180 ? 0 : 1;
-    const across = 1 - along;
-    const [w, depth] = footprint(item);
-    let best = Infinity;
-    let shift = 0;
-    for (const other of doc.furniture) {
-      if (other === item || other.type !== 'cabinet' || !Array.isArray(other.pos)) continue;
-      if ((other.level ?? level) !== (item.level ?? level)) continue;
-      if ((((other.rot || 0) % 360 + 360) % 360) !== v) continue;
-      const [ow, od] = footprint(other);
-      if (Math.abs(od - depth) > 0.02) continue;         // a shallower / deeper piece is another run
-      if (Math.abs(other.pos[across] - item.pos[across]) > 0.02) continue;
-      // This item left of the other one, or right of it; -1e-6 tolerates touching cabinets.
-      const after = other.pos[along] - ow / 2 - (item.pos[along] + w / 2);
-      const before = item.pos[along] - w / 2 - (other.pos[along] + ow / 2);
-      if (after >= -1e-6 && after < 0.08 && after < best) { best = after; shift = after; }
-      if (before >= -1e-6 && before < 0.08 && before < best) { best = before; shift = -before; }
-    }
-    if (best < Infinity) item.pos[along] = fix(item.pos[along] + shift);
-  }
-
-  // The family chips, sizes, module strip, colours and handle. Returns the three sections so
-  // renderInspector's nodes.flat(2) draws them in place.
-  function cabinetSection(item) {
-    const fam = cabinetFamily(item);
-    const L = cabinetLayout(item);
-
-    const chips = h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', paddingBottom: '4px' } },
-      CAB_FAMILY_KEYS.map((key) => {
-        const active = key === fam;
-        return h('button.btn', {
-          type: 'button',
-          'aria-pressed': String(active),
-          style: {
-            flex: '0 0 auto', height: '34px', padding: '0 12px',
-            ...(active ? { background: 'rgba(70, 130, 255, 0.28)', borderColor: 'rgba(120, 175, 255, 0.55)', color: '#fff' } : {}),
-          },
-          onclick: () => {
-            if (key === cabinetFamily(item)) return;
-            snapshot(`cabinetFamily${sel.index}`);
-            // The family switches the sizes, plinth, worktop and front to its defaults; colours and
-            // the handle stay, so a finished look can be carried to another family.
-            const beforeDepth = cabinetLayout(item).depth;
-            if (key !== 'wall') delete item.y;
-            Object.assign(item, cabinetDefaultItem(key));
-            delete item.top;
-            cabinetKeepBack(item, beforeDepth);
-            try { localStorage.setItem(CAB_PREF_KEY, key); } catch { /* private mode */ }
-            touch();
-          },
-        }, tr(CABINET_FAMILIES[key].label));
-      }));
-
-    const sizeField = (key, label) => {
-      const spec = CABINET_LIMITS[key];
-      const input = number(spec.step);
-      input.min = spec.min;
-      input.max = spec.max;
-      input.placeholder = String(CABINET_FAMILIES[fam][key]);
-      return bind(label, input, {
-        get: () => item[key] ?? '',
-        set: (v) => {
-          const before = key === 'depth' ? cabinetLayout(item).depth : 0;
-          if (v === '' || v == null) delete item[key];
-          else item[key] = v;
-          if (key === 'depth') cabinetKeepBack(item, before);
-        },
-        parse: optNum,
-      });
-    };
-
-    const cardFor = (m, i) => {
-      const kindSelect = h('select', { style: cabSelect, 'aria-label': tf('Module {n} kind', { n: i + 1 }) },
-        [['door', 'Door'], ['drawer', 'Drawer'], ['open', 'Open niche']].map(([value, label]) => h('option', { value }, tr(label))));
-      kindSelect.value = m.kind;
-      kindSelect.addEventListener('change', () => {
-        const list = cabinetRawModules(item);
-        const target = list[i];
-        if (!target) return;
-        target.kind = CABINET_KINDS.includes(kindSelect.value) ? kindSelect.value : 'door';
-        if (target.kind === 'drawer') target.n = target.n || 3;
-        else delete target.n;
-        if (target.kind === 'open') target.shelves = target.shelves ?? 2;
-        else delete target.shelves;
-        snapshot(`cabinetModuleKind${sel.index}`);
-        setCabinetModules(item, list);
-        touch();
-      });
-
-      const remove = h('button.btn', {
-        type: 'button',
-        title: 'Remove module',
-        'aria-label': tf('Remove module {n}', { n: i + 1 }),
-        disabled: L.modules.length <= 1,
-        style: { height: '32px', width: '32px', flex: 'none', padding: '0', display: 'grid', placeItems: 'center' },
-        onclick: () => {
-          const list = cabinetRawModules(item);
-          if (list.length <= 1) return;
-          list.splice(i, 1);
-          snapshot(`cabinetModuleRemove${sel.index}`);
-          setCabinetModules(item, list);
-          touch();
-        },
-      }, icon('close', 13, 2.4));
-
-      const widthInput = h('input', {
-        type: 'number', min: '0.05', step: '0.05', inputmode: 'decimal',
-        title: tf('Module width'), style: cabNum,
-      });
-      widthInput.value = String(Math.round(m.w * 1000) / 1000);
-      widthInput.addEventListener('input', () => {
-        if (widthInput.validity?.badInput) return;
-        const only = Number(widthInput.value);
-        if (!Number.isFinite(only) || only <= 0) return;
-        const list = cabinetRawModules(item);
-        // Assigning one width must not silently keep the others implicit: materialise the current
-        // layout's widths, then set this one, so the strip becomes weighted as documented.
-        const now = cabinetLayout(item);
-        now.modules.forEach((mm, k) => { if (list[k]) list[k].w = Math.round(mm.w * 1000) / 1000; });
-        list[i].w = Math.min(10, only);
-        snapshot(`cabinetModuleWidth${sel.index}`);
-        setCabinetModules(item, list);
-        touch({ inspector: false });
-      });
-      widthInput.addEventListener('change', () => touch());
-
-      const countLabel = m.kind === 'drawer' ? 'Drawers' : 'Shelves';
-      const countInput = m.kind === 'door' ? null : h('input', {
-        type: 'number', min: m.kind === 'drawer' ? '1' : '0', max: '4', step: '1', inputmode: 'numeric',
-        title: tr(countLabel), style: cabNum,
-      });
-      if (countInput) {
-        countInput.value = String(m.kind === 'drawer' ? m.n : m.shelves);
-        countInput.addEventListener('input', () => {
-          const v = Number(countInput.value);
-          const lo = m.kind === 'drawer' ? 1 : 0;
-          if (!Number.isInteger(v) || v < lo || v > 4) return;
-          const list = cabinetRawModules(item);
-          if (!list[i]) return;
-          if (m.kind === 'drawer') list[i].n = v;
-          else list[i].shelves = v;
-          snapshot(`cabinetModuleCount${sel.index}`);
-          setCabinetModules(item, list);
-          touch({ inspector: false });
-        });
-        countInput.addEventListener('change', () => touch());
-      }
-
-      return h('div', { style: cabCard },
-        h('div', { style: cabRow }, kindSelect, remove),
-        h('div', { style: { ...cabRow, marginTop: '6px' } }, widthInput, h('span', { style: cabUnit }, 'm')),
-        countInput ? h('div', { style: { ...cabRow, marginTop: '5px' } },
-          h('span', { style: cabUnit }, tr(countLabel)), countInput) : null);
-    };
-
-    const addModule = (kind, label) => h('button.btn', {
-      type: 'button',
-      disabled: L.modules.length >= 12,
-      style: { flex: '0 0 auto', height: '34px', padding: '0 10px' },
-      onclick: () => {
-        const list = cabinetRawModules(item);
-        if (list.length >= 12) return;
-        const now = cabinetLayout(item);
-        const extra = kind === 'drawer' ? { n: 3 } : kind === 'open' ? { shelves: 2 } : {};
-        if (now.weighted && now.modules.length) {
-          // A weighted strip needs a weight for the new slice too: the current average width.
-          const avg = now.modules.reduce((sum, mm) => sum + mm.w, 0) / now.modules.length;
-          list.push({ kind, w: Math.max(0.05, Math.round(avg * 1000) / 1000), ...extra });
-        } else list.push({ kind, ...extra });
-        snapshot(`cabinetModuleAdd${sel.index}`);
-        setCabinetModules(item, list);
-        touch();
-      },
-    }, `+ ${tr(label)}`);
-
-    const equal = h('button.btn', {
-      type: 'button',
-      style: { flex: '0 0 auto', height: '34px', padding: '0 12px' },
-      onclick: () => {
-        const list = cabinetRawModules(item);
-        for (const m of list) delete m.w;
-        snapshot(`cabinetModuleEqual${sel.index}`);
-        setCabinetModules(item, list);
-        touch();
-      },
-    }, tr('Equal widths'));
-
-    const colorField = (label, get, set) => {
-      const input = h('input', { type: 'color', style: cabSwatch });
-      input.value = get();
-      input.addEventListener('input', () => {
-        snapshot(`cabinetColour${sel.index}`);
-        set(input.value);
-        touch({ inspector: false });
-      });
-      input.addEventListener('change', () => touch());
-      return h('label.field', h('span', label), input);
-    };
-
-    const hasTop = L.top > 0.005;
-    const topBox = bind('Worktop', h('input', { type: 'checkbox' }), {
-      get: () => hasTop,
-      set: (on) => {
-        if (!on) { item.top = false; return; }
-        if (item.top === false) delete item.top;
-        // A family without a default worktop needs an explicit colour to get one.
-        if (cabinetLayout(item).top <= 0.005) item.top = '#3a3d42';
-      },
-      event: 'change',
-    });
-
-    return [
-      section('Cabinet',
-        chips,
-        row(sizeField('width', 'Width, m'), sizeField('depth', 'Depth, m')),
-        row(sizeField('height', 'Height, m'), sizeField('plinth', 'Plinth, m')),
-        h('p.note', 'Height includes the plinth and the worktop. Values are clamped to the cabinet range (width 0.3–3.6 m, depth 0.2–0.9 m, height 0.3–2.6 m, plinth 0–0.3 m); the plan keeps what you type and the preview shows the clamped piece.')),
-      section('Front modules',
-        h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
-          h('span', { style: { fontSize: '11.5px', color: 'var(--faint)' } }, tr('Left to right')),
-          h('span', { style: { fontSize: '11.5px', color: 'var(--faint)' } }, tf('{n} of {max}', { n: L.modules.length, max: 12 }))),
-        h('div', { style: cabStrip }, L.modules.map(cardFor)),
-        h('div', { style: { display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' } },
-          addModule('door', 'Door'), addModule('drawer', 'Drawer'), addModule('open', 'Open niche'), equal),
-        h('p.note', 'A door is one front; a drawer slice holds 1–4 drawers; an open slice is a niche with shelves. The slices split the width evenly until you type a width into one: then all slices carry a width and changing the cabinet width re-flows them in proportion. Equal widths clears them again.')),
-      section('Colours and handles',
-        row(colorField('Door colour', () => L.front, (v) => { item.color = v; }),
-          colorField('Carcass colour', () => L.body, (v) => { item.body = v; })),
-        row(topBox, hasTop ? colorField('Worktop colour', () => L.worktop, (v) => { item.top = v; }) : null),
-        bind('Handle', choice([['bar', 'Bar'], ['knob', 'Knob'], ['none', 'None']]), {
-          get: () => L.handle,
-          set: (v) => { if (v === 'bar') delete item.handle; else item.handle = v; },
-          event: 'change',
-        })),
-    ];
-  }
+  const { cabinetSection } = createCabinetUI({
+    getSel: () => sel,
+    snapshot,
+    touch,
+    section,
+    row,
+    bind,
+    number,
+    choice,
+    optNum,
+  });
 
   function renderInspector() {
     const kind = sel.kind;
@@ -3614,7 +2975,7 @@ export async function bootEditor(root, options = {}) {
   onWindow('keydown', (ev) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
     // While the two-point scale is picking, keys belong to its distance field; Escape leaves it.
-    if (calibrating) {
+    if (underlay.isCalibrating()) {
       if (ev.key === 'Escape') { ev.preventDefault(); endCalibrate(); }
       return;
     }
@@ -3829,7 +3190,7 @@ export async function bootEditor(root, options = {}) {
     const middle = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
 
     plan.addEventListener('pointerdown', (ev) => {
-      if (calibrating) return; // the desktop handler above already picked the point
+      if (underlay.isCalibrating()) return; // the desktop handler above already picked the point
       // A first finger starts afresh: a gesture the system took over (a back swipe) never ended here.
       if (ev.isPrimary && (fingers.size || gesture)) {
         fingers.clear();
@@ -4069,9 +3430,7 @@ export async function bootEditor(root, options = {}) {
     clearTimeout(toast.timer);
     toast.timer = 0;
     // A two-point scale left open owns a bar outside the editor's tree.
-    calibrating = null;
-    calBar?.remove();
-    calBar = null;
+    underlay.dispose();
     stopLoginPolling();
     try { links.stopPairing?.(); } catch { /* no pairing in progress */ }
     if (liveFrame) { cancelAnimationFrame(liveFrame); liveFrame = 0; }

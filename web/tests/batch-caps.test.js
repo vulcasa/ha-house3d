@@ -87,20 +87,23 @@ describe('M1.7 live capabilities and ranges', () => {
       furniture: [],
     });
     const store = createStore(config);
-    let events = 0;
-    store.on(() => { events++; });
-    store.applyRemote({
-      caps: { 'r.lamp': ['brightness', 'temp'], 'r.plug': ['brightness'] },
-      ranges: { 'r.ac': { min: 18, max: 28 } },
-    });
-    assert.deepEqual(store.lightCfg.get('r.lamp').capabilities, ['brightness', 'temp']);
-    assert.deepEqual(store.lightCfg.get('r.plug').capabilities, []);
-    assert.equal(store.acCfg.get('r.ac').min, 18);
-    assert.equal(store.acCfg.get('r.ac').max, 28);
-    assert.ok(events > 0);
-    events = 0;
-    store.applyRemote({ caps: { 'r.lamp': ['brightness', 'temp'] }, ranges: { 'r.ac': { min: 18, max: 28 } } });
-    assert.equal(events, 0, 'unchanged values must not re-render');
-    store.dispose();
+    try {
+      let events = 0;
+      store.on(() => { events++; });
+      store.applyRemote({
+        caps: { 'r.lamp': ['brightness', 'temp'], 'r.plug': ['brightness'] },
+        ranges: { 'r.ac': { min: 18, max: 28 } },
+      });
+      assert.deepEqual(store.lightCfg.get('r.lamp').capabilities, ['brightness', 'temp']);
+      assert.deepEqual(store.lightCfg.get('r.plug').capabilities, []);
+      assert.equal(store.acCfg.get('r.ac').min, 18);
+      assert.equal(store.acCfg.get('r.ac').max, 28);
+      assert.ok(events > 0);
+      events = 0;
+      store.applyRemote({ caps: { 'r.lamp': ['brightness', 'temp'] }, ranges: { 'r.ac': { min: 18, max: 28 } } });
+      assert.equal(events, 0, 'unchanged values must not re-render');
+    } finally {
+      store.dispose();
+    }
   });
 });

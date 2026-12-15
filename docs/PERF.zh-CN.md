@@ -114,3 +114,23 @@ Basic Display Adapter）时，系统往往没有把真实 GPU 暴露给浏览器
 调参时建议先看夜间、全灯打开：`?plan=demo&sun=215,-12`，进页面后应用 Bright 场景（或在
 控制台执行 `__house.store.applyScene('bright')`）。用 `?lamp=0.6` 可以快速验证整体亮度的
 滑块式效果，不必改代码。
+
+## 6. 版本性能基线（M2.8）
+
+本地可复现基准命令（使用 `web/harness.html` 自动跑完 `high` 与 `low` 两档 `world.bench(4)`）：
+
+```sh
+npm --prefix web run bench
+```
+
+在墙面平板 / 真实设备上记录基线时，在浏览器控制台执行：
+
+```js
+JSON.stringify(await window.__house.world.bench(4))
+```
+
+| 版本 | 设备 / GPU | 档位 | frameMed / cpuMed (ms) | calls | tris | fastShaders | 备注 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| v0.3.0-rc | Mac (Apple M2 ANGLE Metal, headless Chrome) | high | 16.6 / 1.0 | 159 | 62,542 | 3/4 | `fault: null`，无头 rAF 存在单次 1.2s 节流 |
+| v0.3.0-rc | Mac (Apple M2 ANGLE Metal, headless Chrome) | low | 16.7 / 1.0 | 153 | 62,370 | 4/4 | `frameP90 17.6 ms`，`cpuP90 1.5 ms` |
+| v0.3.0 | 墙面平板（待真机实测填入） | low | — | — | — | — | 升级到 v0.3.0 后按上方单行命令补充 |

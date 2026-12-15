@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>House 3D · embedded dev harness</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #f4f6f9; color: #111; overflow: hidden; }
+    #ha-shell { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+  <!-- M0.5 local dev harness: mounts <house3d-card> inside a shadow root on a light host page
+       (matching HA's default light theme) and injects a fake hass, optionally delayed (?delay=ms). -->
+  <div id="ha-shell"></div>
+  <script type="module" src="./src/demo/harness.js"></script>
+</body>
+</html>

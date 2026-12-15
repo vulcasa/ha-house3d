@@ -1,10 +1,9 @@
 # Photos -> plan pipeline (needs an NVIDIA GPU with ~8 GB+ VRAM; tested on an RTX 5070 Ti, CUDA 12.8).
 # Install torch for your CUDA first (https://pytorch.org/get-started/locally/), then:
 #   pip install -r tools/pipeline/requirements.txt
-# Optional reproducibility pins: set VGGT_REVISION / OWLV2_REVISION when running reconstruct.py / place.py,
-# and pin the vggt git reference to a verified commit SHA (`vggt @ git+https://github.com/facebookresearch/vggt@<sha>`).
+# Optional reproducibility overrides: set VGGT_REVISION / OWLV2_REVISION when running reconstruct.py / place.py.
 transformers>=4.45,<5.0      # OWLv2 open-vocabulary detection (google/owlv2-base-patch16-ensemble, Apache-2.0)
-vggt @ git+https://github.com/facebookresearch/vggt   # VGGT reconstruction; see the README for the weights' licence
+vggt @ git+https://github.com/facebookresearch/vggt@a288dd0f14786c93483e45524328726ab7b1b4ce   # VGGT reconstruction (pinned commit); see README for licence
 opencv-python>=4.9,<5.0
 numpy>=1.26,<2.0
 scipy>=1.11,<2.0

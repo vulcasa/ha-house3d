@@ -410,6 +410,26 @@ export function createStore(config) {
         features[id] = f;
         any = true;
       }
+      // house3d (M1.7): keep light capabilities and climate set-point ranges in sync with what Home
+      // Assistant reports now, not what the plan recorded when the device was linked. A plan item
+      // with an empty capabilities list is a deliberate plain on/off switch and is left alone.
+      for (const [id, caps] of Object.entries(update.caps || {})) {
+        const cfg = lightCfg.get(id);
+        if (!cfg || !cfg.capabilities?.length || !Array.isArray(caps)) continue;
+        if (cfg.capabilities.length === caps.length && cfg.capabilities.every((c, i) => c === caps[i])) continue;
+        cfg.capabilities = [...caps];
+        any = true;
+      }
+      for (const [id, range] of Object.entries(update.ranges || {})) {
+        const cfg = acCfg.get(id);
+        if (!cfg || !range) continue;
+        const min = Number.isFinite(range.min) ? range.min : cfg.min;
+        const max = Number.isFinite(range.max) ? range.max : cfg.max;
+        if (min === cfg.min && max === cfg.max) continue;
+        cfg.min = min;
+        cfg.max = max;
+        any = true;
+      }
       if (any) emit({ type: 'bulk', remote: true });
     },
   };

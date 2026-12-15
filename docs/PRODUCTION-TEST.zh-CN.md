@@ -16,11 +16,11 @@
 ## 1. HACS 安装
 
 1. HACS → ⋮ → **自定义存储库**：`https://github.com/vulcasa/ha-house3d`，类别 **Dashboard**；
-2. 搜索 **House 3D** → Download → 选 **v0.2.1**；
+2. 搜索 **House 3D** → Download → 选 **v0.3.0**（或当前最新 release tag）；
 3. 刷新 HA。确认资源列表里有
    `/hacsfiles/ha-house3d/house3d.js?hacstag=...`（类型：JavaScript 模块）。
    若没有：设置 → 仪表盘 → 资源 → 添加
-   `/local/community/ha-house3d/house3d.js?v=0.2.1`（类型：JavaScript 模块）。
+   `/local/community/ha-house3d/house3d.js?v=0.3.0`（类型：JavaScript 模块）。
 
 ## 2. 添加仪表盘
 
@@ -70,6 +70,26 @@ panel_custom:
 4. 计划数据仍在 `house3d-data`，不会因卸载丢失；需要时用「恢复上一版」或 HA 备份还原。
 
 HACS 升级：HACS 里 Download 新版本即可，`hacstag` 自动换，不需要清 31 天缓存。
+
+### 手动部署版的一键回滚命令（非 HACS 路径）
+
+部署前先把旧目录备份为 `/config/www/house3d.backup-<OLD_HASH>`，回滚时只做目录切回 + 资源版本号回指：
+
+```sh
+# 1) 切回旧构建目录
+rm -rf /config/www/house3d && cp -a /config/www/house3d.backup-<OLD_HASH> /config/www/house3d
+# 2) 把前端资源 ?v= 指回旧构建号（不触碰 house3d-data 里的户型数据）
+HASS_URL=<HA_URL> HASS_TOKEN=<TOKEN> python3 tools/setup_dashboard.py --version <OLD_HASH>
+```
+
+## 6. M6.2 沙箱演练记录（2026-12-15）
+
+在一次性沙箱 `house3d-ha-sandbox`（`http://192.168.2.64:8124`）完成完整演练，生产环境未触碰：
+
+- **Dry-run**：`setup_dashboard.py --dry-run --version dbd75707c03b` 输出预期 diff（`?v=0c0e948e5368 -> ?v=dbd75707c03b`）；
+- **备份与部署**：备份旧构建至 `/config/www/house3d.backup-0c0e948e5368`，原子切入 `dbd75707c03b`；验证 `build.txt = dbd75707c03b`、`panel.js?v=dbd75707c03b` HTTP `200`；
+- **一键回滚**：切回 `0c0e948e5368` 并回指资源 URL；验证 `build.txt = 0c0e948e5368`；
+- **再次升级**：重新部署 `dbd75707c03b` 并确认 `build.txt = dbd75707c03b`、同宿主机 `snowluma` 容器 `StartedAt`（`2026-11-01T09:44:15.846531708Z`）全程未变。
 
 ## 已知限制
 

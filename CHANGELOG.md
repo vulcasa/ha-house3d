@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 — 2026-12-15
 
 - **Batched service calls (M1.11)**: "All off", scenes and room switches send one
   `entity_id: [...]` call per identical service call instead of one request per device; a failed
@@ -10,7 +10,16 @@
 - **Furniture snaps to walls (M5.3)**: dragging a bed, sofa, desk, wardrobe, TV stand… settles its
   back flush against the wall behind it (Alt-drag to place freely).
 - **`check_plan.py` checks every floor** (messages say `floor <id>`), with a two-floor fixture.
-- Editor: `placement.js`, `snapping.js` and `svg-marks.js` split out of `editor.js` (4,537 → 4,093 lines).
+- Editor: `placement.js`, `snapping.js`, `svg-marks.js`, `underlay.js`, `cabinet-ui.js` and
+  `inspector-sections.js` split out of `editor.js` (4,537 → 3,452 lines).
+- **Scan job reliability (M1.9) & ML pin (M4.7)**: `worker.py` claims jobs with a 5-minute lease
+  renewed in the background, reclaims expired leases, and both `worker.py` and `scan/jobs.js`
+  use verify-and-retry writes (`rev`) to survive concurrent browser/worker updates; `vggt` pinned
+  to commit `a288dd0f14786c93483e45524328726ab7b1b4ce`.
+- **Dev harness, E2E smoke & benchmark (M0.5 / M2.8)**: committed `web/harness.html`
+  (`npm run dev:harness`), zero-dependency headless Chrome CDP smoke test (`npm run test:e2e`),
+  and WebGL benchmark runner (`npm run bench`, baselines recorded in `docs/PERF.zh-CN.md`).
+- **M6.2 sandbox rollout & rollback rehearsal** recorded in `docs/PRODUCTION-TEST.zh-CN.md`.
 - Fixes from the audit: view teardown no longer leaks timers/listeners, AI plan edits keep kitchen /
   wall-cabinet / device fields, robot vacuums stand on raised floors, `devices-test.json` validates.
 - Tooling: `tools/ha_client.py` (one WebSocket client), unit tests (`npm test`, `unittest`), CI runs

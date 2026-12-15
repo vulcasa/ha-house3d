@@ -11,9 +11,9 @@ backend; Home Assistant's own `hass` object is the only connection to the device
 | `web/src/panel-entry.js` | The embedded entry (HACS build). Registers the two custom elements, hands them `hass`, mounts `main.js` inside the element's shadow root. |
 | `web/src/main.js` | `start()`: loads the plan, builds the store, the 3D world and the control panel; owns `reloadPlan()` / `teardownView()` (everything a view creates must be disposed there). |
 | `web/index.html` | Standalone page (dev server, the iframe build) running the same `main.js`. |
-| `web/src/demo/*` | The live demo: a mock `<home-assistant>` element with simulated devices framing `app.html`. |
+| `web/src/demo/*` | The live demo (`demo.html`) and local embedded dev harness (`harness.html`, mounts `<house3d-card>` in a shadow root with fake `hass`, optional `?delay=`). |
 | `web/src/editor/editor.js` | The plan editor, loaded on demand (`?mode=editor` or the panel's Edit button). |
-| `web/src/scan/*` | "Scan a room": photo upload that queues a job for `tools/pipeline/worker.py`. |
+| `web/src/scan/*` | "Scan a room": photo upload (`scan.js`) + race-safe CAS job storage (`jobs.js`) that queues jobs for `tools/pipeline/worker.py`. |
 
 ## Data flow
 
@@ -68,13 +68,17 @@ Targets are `safari17` and `chrome103` (old Android tablets in the HA app).
 
 ## Editor modules
 
-`editor.js` is still one `bootEditor()` closure for the stateful parts. Pure logic lives beside it:
+`editor.js` (3,452 LOC, down from 4,537) owns the top-level editor state and gesture orchestration;
+pure rules, drawing helpers and self-contained inspector blocks live beside it:
 
 | Module | Contents |
 |---|---|
 | `editor/placement.js` | `placementIssues(ctx)`: overlap, outside the room, through / too close to a wall, door and window clearance, stacked laundry. Mirrors `tools/check_plan.py` rules 1, 2 and the cheap part of 3 / 4. |
 | `editor/snapping.js` | `snapToWallFace` (wall-mounted pieces) and `snapBackToWall` (a bed, sofa, desk… settles flush against the wall behind it), wall thickness constants. |
 | `editor/svg-marks.js` | SVG marks for the 2D plan: device glyphs, shower pieces, cabinet module strip, room-part outline. |
+| `editor/underlay.js` | Floor-plan image underlay encoding, placement/fit/two-point calibration math and inspector card. |
+| `editor/cabinet-ui.js` | Parametric cabinet defaults, run-joining, depth keep-back and inspector block. |
+| `editor/inspector-sections.js` | Specialised room & device inspector blocks (raised floor, stacked laundry, vacuum, curtain, presence, follow, TV remote, safety confirmation). |
 | `editor/connections.js` | Device pickers (Home Assistant entities). |
 
 ## Tools
